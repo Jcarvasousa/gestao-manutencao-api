@@ -1,8 +1,9 @@
 package br.com.joaovitor.gestaomanutencao.controller;
 
+import br.com.joaovitor.gestaomanutencao.model.Apontamento;
+import br.com.joaovitor.gestaomanutencao.model.ConfiguracaoImplantacao;
 import br.com.joaovitor.gestaomanutencao.model.Maquina;
 import br.com.joaovitor.gestaomanutencao.model.Manutencao;
-import br.com.joaovitor.gestaomanutencao.model.ManutencaoTecnico;
 import br.com.joaovitor.gestaomanutencao.model.OrcamentoMensal;
 import br.com.joaovitor.gestaomanutencao.model.Peca;
 import br.com.joaovitor.gestaomanutencao.model.ServicoTerceiro;
@@ -13,8 +14,9 @@ import br.com.joaovitor.gestaomanutencao.model.StatusMaquina;
 import br.com.joaovitor.gestaomanutencao.model.Tecnico;
 import br.com.joaovitor.gestaomanutencao.model.TipoManutencao;
 import br.com.joaovitor.gestaomanutencao.model.UnidadeMedida;
+import br.com.joaovitor.gestaomanutencao.repository.ApontamentoRepository;
+import br.com.joaovitor.gestaomanutencao.repository.ConfiguracaoImplantacaoRepository;
 import br.com.joaovitor.gestaomanutencao.repository.ManutencaoRepository;
-import br.com.joaovitor.gestaomanutencao.repository.ManutencaoTecnicoRepository;
 import br.com.joaovitor.gestaomanutencao.repository.MaquinaRepository;
 import br.com.joaovitor.gestaomanutencao.repository.OrcamentoMensalRepository;
 import br.com.joaovitor.gestaomanutencao.repository.PecaRepository;
@@ -33,16 +35,24 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
+/**
+ * Gera uma base de demonstração determinística (datas sempre relativas a "hoje", nunca no futuro).
+ * A geração é feita em duas fases: primeiro um PLANO em memória (sem efeitos no banco), depois a
+ * MATERIALIZAÇÃO (que cria peças/compras antes das OS para que o estoque nunca fique negativo).
+ */
 @RestController
 @RequestMapping("/api/admin")
 public class AdminController {
@@ -55,9 +65,10 @@ public class AdminController {
     private final PecaRepository pecaRepository;
     private final ManutencaoRepository manutencaoRepository;
     private final TecnicoRepository tecnicoRepository;
-    private final ManutencaoTecnicoRepository manutencaoTecnicoRepository;
+    private final ApontamentoRepository apontamentoRepository;
     private final ServicoTerceiroRepository servicoTerceiroRepository;
     private final OrcamentoMensalRepository orcamentoMensalRepository;
+    private final ConfiguracaoImplantacaoRepository configuracaoImplantacaoRepository;
     private final MovimentacaoEstoqueService movimentacaoEstoqueService;
     private final SolicitacaoCompraService solicitacaoCompraService;
     private final ManutencaoService manutencaoService;
@@ -69,9 +80,10 @@ public class AdminController {
             PecaRepository pecaRepository,
             ManutencaoRepository manutencaoRepository,
             TecnicoRepository tecnicoRepository,
-            ManutencaoTecnicoRepository manutencaoTecnicoRepository,
+            ApontamentoRepository apontamentoRepository,
             ServicoTerceiroRepository servicoTerceiroRepository,
             OrcamentoMensalRepository orcamentoMensalRepository,
+            ConfiguracaoImplantacaoRepository configuracaoImplantacaoRepository,
             MovimentacaoEstoqueService movimentacaoEstoqueService,
             SolicitacaoCompraService solicitacaoCompraService,
             ManutencaoService manutencaoService
@@ -82,9 +94,10 @@ public class AdminController {
         this.pecaRepository = pecaRepository;
         this.manutencaoRepository = manutencaoRepository;
         this.tecnicoRepository = tecnicoRepository;
-        this.manutencaoTecnicoRepository = manutencaoTecnicoRepository;
+        this.apontamentoRepository = apontamentoRepository;
         this.servicoTerceiroRepository = servicoTerceiroRepository;
         this.orcamentoMensalRepository = orcamentoMensalRepository;
+        this.configuracaoImplantacaoRepository = configuracaoImplantacaoRepository;
         this.movimentacaoEstoqueService = movimentacaoEstoqueService;
         this.solicitacaoCompraService = solicitacaoCompraService;
         this.manutencaoService = manutencaoService;
@@ -93,250 +106,246 @@ public class AdminController {
     @PostMapping("/reset-demo")
     @Transactional
     public ResponseEntity<Map<String, String>> resetarDadosDemo() {
-        entityManager.createNativeQuery(
-                "TRUNCATE TABLE movimentacao_estoque, solicitacao_compra, manutencao_tecnico, servico_terceiro, "
-                        + "tecnico, manutencao, peca, maquina, setor, orcamento_mensal "
-                        + "RESTART IDENTITY CASCADE"
-        ).executeUpdate();
+        truncarTabelasExistentes();
 
-        Random random = new Random(SEED);
+        // Implantação sempre encerrada no seed (peças já nascem com saldo via compras recebidas).
+        ConfiguracaoImplantacao configuracao = new ConfiguracaoImplantacao();
+        configuracao.setId(1L);
+        configuracao.setImplantacaoAtiva(false);
+        configuracaoImplantacaoRepository.save(configuracao);
+
+        LocalDate hoje = LocalDate.now();
 
         List<Setor> setores = gerarSetores();
         List<Maquina> maquinas = gerarMaquinas(setores);
         List<Peca> pecas = gerarPecas();
         List<Tecnico> tecnicos = gerarTecnicos();
 
-        gerarOrcamentosMensais(random);
+        // Fase 1: plano em memória (nenhum efeito no banco) — determinístico via Random(SEED).
+        List<PlanoOs> plano = planejarManutencoes(maquinas, tecnicos, pecas, hoje, new Random(SEED));
 
-        List<Peca> pecasParaMovimentacao = pecas.stream()
-                .filter(peca -> peca.getQuantidadeAtual() >= peca.getEstoqueMinimo())
-                .toList();
-        Map<Long, Integer> estoqueSimulado = new HashMap<>();
-        for (Peca peca : pecasParaMovimentacao) {
-            estoqueSimulado.put(peca.getId(), peca.getQuantidadeAtual());
+        Map<Long, Integer> consumoPorPeca = new HashMap<>();
+        Map<Long, LocalDate> primeiroUsoPorPeca = new HashMap<>();
+        Map<YearMonth, BigDecimal> realizadoTerceirosPorMes = new HashMap<>();
+        for (PlanoOs os : plano) {
+            for (ConsumoPeca consumo : os.consumos()) {
+                Long pecaId = pecas.get(consumo.indicePeca()).getId();
+                consumoPorPeca.merge(pecaId, consumo.quantidade(), Integer::sum);
+                primeiroUsoPorPeca.merge(pecaId, os.dataInicio(), (antigo, novo) -> novo.isBefore(antigo) ? novo : antigo);
+            }
+            if (os.terceiro() != null) {
+                realizadoTerceirosPorMes.merge(YearMonth.from(os.dataConclusao()), os.terceiro().valor(), BigDecimal::add);
+            }
         }
 
-        gerarMovimentacoesEntradaAvulsas(pecasParaMovimentacao, random);
-        gerarManutencoes(maquinas, pecasParaMovimentacao, estoqueSimulado, tecnicos, random);
-        gerarComprasRecebidasHistoricas(pecasParaMovimentacao);
-        gerarSolicitacoesCompraParaEstoqueBaixo(pecas);
+        // Fase 2: abastece o estoque ANTES de materializar as OS (saldo nunca fica negativo).
+        Random randomEstoque = new Random(SEED + 1);
+        Map<YearMonth, BigDecimal> realizadoComprasPorMes = gerarEstoqueAPartirDoConsumo(
+                pecas, consumoPorPeca, primeiroUsoPorPeca, hoje, randomEstoque
+        );
+        gerarComprasPendentes(pecas, randomEstoque);
 
-        // Random proprio (SEED + 2), gerado por ultimo: nao consome a sequencia do Random(SEED) nem do SEED + 1
-        Random randomExtras = new Random(SEED + 2);
-        gerarManutencoesCanceladas(maquinas, pecasParaMovimentacao, randomExtras);
-        gerarDevolucaoParcial(pecasParaMovimentacao, randomExtras);
-        ajustarValoresServicosTerceiros(randomExtras);
+        // Fase 3: materializa as OS (agora o estoque já está disponível para as SAIDAs planejadas).
+        materializarManutencoes(plano, maquinas, tecnicos, pecas, hoje, new Random(SEED + 3));
+
+        Random randomOutros = new Random(SEED + 2);
+        gerarBacklog(maquinas, hoje, randomOutros);
+        gerarCanceladas(maquinas, pecas, hoje, randomOutros);
+
+        Map<YearMonth, BigDecimal> realizadoTotalPorMes = new HashMap<>(realizadoTerceirosPorMes);
+        realizadoComprasPorMes.forEach((mes, valor) -> realizadoTotalPorMes.merge(mes, valor, BigDecimal::add));
+        preencherMesesSemRealizado(pecas, hoje, realizadoTotalPorMes, randomOutros);
+        gerarOrcamentosMensais(hoje, realizadoTotalPorMes, randomOutros);
 
         return ResponseEntity.ok(Map.of("mensagem", "Dados de demonstracao resetados com sucesso."));
     }
 
+    @SuppressWarnings("unchecked")
+    private void truncarTabelasExistentes() {
+        List<String> tabelasDesejadas = List.of(
+                "movimentacao_estoque", "solicitacao_compra", "apontamento", "manutencao_tecnico",
+                "servico_terceiro", "tecnico", "manutencao", "peca", "maquina", "setor",
+                "orcamento_mensal", "configuracao_implantacao"
+        );
+        List<String> tabelasExistentes = entityManager.createNativeQuery(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
+        ).getResultList();
+
+        List<String> paraTruncar = tabelasDesejadas.stream().filter(tabelasExistentes::contains).toList();
+        if (!paraTruncar.isEmpty()) {
+            entityManager.createNativeQuery(
+                    "TRUNCATE TABLE " + String.join(", ", paraTruncar) + " RESTART IDENTITY CASCADE"
+            ).executeUpdate();
+        }
+    }
+
     // ------------------------------------------------------------------
-    // Setores e Maquinas
+    // Setores, maquinas, pecas, tecnicos
     // ------------------------------------------------------------------
 
     private List<Setor> gerarSetores() {
         List<Setor> setores = new ArrayList<>();
-        setores.add(criarSetor("Corte e Dobra"));
-        setores.add(criarSetor("Solda"));
-        setores.add(criarSetor("Usinagem"));
-        setores.add(criarSetor("Pintura"));
-        setores.add(criarSetor("Montagem"));
+        for (String nome : List.of("Corte e Dobra", "Solda", "Usinagem", "Pintura", "Montagem")) {
+            Setor setor = new Setor();
+            setor.setNome(nome);
+            setor.setAtivo(true);
+            setores.add(setorRepository.save(setor));
+        }
         return setores;
     }
 
-    private record MaquinaSeed(String descricao, int setorIndex, StatusMaquina status) {
-    }
+    // Intervalos (2,4,6,12 meses) ciclados entre as 25 maquinas, cobrindo os 4 valores.
+    private static final int[] INTERVALOS_CICLO = {2, 4, 6, 12};
 
     private List<Maquina> gerarMaquinas(List<Setor> setores) {
-        List<MaquinaSeed> seeds = List.of(
-                // Corte e Dobra (setorIndex 0)
-                new MaquinaSeed("Guilhotina Hidraulica para corte de chapas de aco", 0, StatusMaquina.ATIVA),
-                new MaquinaSeed("Prensa Dobradeira CNC 3000mm", 0, StatusMaquina.ATIVA),
-                new MaquinaSeed("Prensa Hidraulica 200T", 0, StatusMaquina.ATIVA),
-                new MaquinaSeed("Maquina de Corte a Plasma CNC", 0, StatusMaquina.PARADA),
-                new MaquinaSeed("Serra Fita Automatica para perfis metalicos", 0, StatusMaquina.ATIVA),
-                // Solda (setorIndex 1)
-                new MaquinaSeed("Solda MIG Automatica", 1, StatusMaquina.ATIVA),
-                new MaquinaSeed("Solda TIG para aco inoxidavel", 1, StatusMaquina.ATIVA),
-                new MaquinaSeed("Robo de Solda a Ponto", 1, StatusMaquina.EM_MANUTENCAO),
-                new MaquinaSeed("Maquina de Solda por Resistencia", 1, StatusMaquina.ATIVA),
-                new MaquinaSeed("Cabine de Solda com Exaustao", 1, StatusMaquina.ATIVA),
-                // Usinagem (setorIndex 2)
-                new MaquinaSeed("Torno CNC Romi para usinagem de pecas metalicas", 2, StatusMaquina.ATIVA),
-                new MaquinaSeed("Fresadora CNC Vertical", 2, StatusMaquina.ATIVA),
-                new MaquinaSeed("Centro de Usinagem 5 Eixos", 2, StatusMaquina.ATIVA),
-                new MaquinaSeed("Retifica Cilindrica de Precisao", 2, StatusMaquina.PARADA),
-                new MaquinaSeed("Furadeira de Bancada Industrial", 2, StatusMaquina.ATIVA),
-                // Pintura (setorIndex 3)
-                new MaquinaSeed("Cabine de Pintura Eletrostatica", 3, StatusMaquina.ATIVA),
-                new MaquinaSeed("Estufa de Secagem para Pintura", 3, StatusMaquina.ATIVA),
-                new MaquinaSeed("Linha de Pintura por Imersao (E-coat)", 3, StatusMaquina.EM_MANUTENCAO),
-                new MaquinaSeed("Pistola de Pintura Automatica CNC", 3, StatusMaquina.ATIVA),
-                new MaquinaSeed("Sistema de Jateamento de Granalha", 3, StatusMaquina.ATIVA),
-                // Montagem (setorIndex 4)
-                new MaquinaSeed("Linha de Montagem Automatizada", 4, StatusMaquina.ATIVA),
-                new MaquinaSeed("Esteira Transportadora de Componentes", 4, StatusMaquina.ATIVA),
-                new MaquinaSeed("Parafusadeira Pneumatica Automatica", 4, StatusMaquina.ATIVA),
-                new MaquinaSeed("Bancada de Montagem com Torquimetro Digital", 4, StatusMaquina.PARADA),
-                new MaquinaSeed("Maquina de Teste Funcional de Produtos", 4, StatusMaquina.ATIVA)
+        List<String> descricoes = List.of(
+                "Guilhotina Hidraulica para corte de chapas de aco", "Prensa Dobradeira CNC 3000mm",
+                "Prensa Hidraulica 200T", "Maquina de Corte a Plasma CNC", "Serra Fita Automatica para perfis metalicos",
+                "Solda MIG Automatica", "Solda TIG para aco inoxidavel", "Robo de Solda a Ponto",
+                "Maquina de Solda por Resistencia", "Cabine de Solda com Exaustao",
+                "Torno CNC Romi para usinagem de pecas metalicas", "Fresadora CNC Vertical",
+                "Centro de Usinagem 5 Eixos", "Retifica Cilindrica de Precisao", "Furadeira de Bancada Industrial",
+                "Cabine de Pintura Eletrostatica", "Estufa de Secagem para Pintura",
+                "Linha de Pintura por Imersao (E-coat)", "Pistola de Pintura Automatica CNC",
+                "Sistema de Jateamento de Granalha", "Linha de Montagem Automatizada",
+                "Esteira Transportadora de Componentes", "Parafusadeira Pneumatica Automatica",
+                "Bancada de Montagem com Torquimetro Digital", "Maquina de Teste Funcional de Produtos"
         );
 
         List<Maquina> maquinas = new ArrayList<>();
-        for (int i = 0; i < seeds.size(); i++) {
-            MaquinaSeed seed = seeds.get(i);
+        for (int i = 0; i < descricoes.size(); i++) {
+            int setorIndex = i / 5;
             String codigo = "MAQ-%03d".formatted(i + 1);
-            maquinas.add(criarMaquina(codigo, seed.descricao(), setores.get(seed.setorIndex()), seed.status()));
+            Maquina maquina = new Maquina();
+            maquina.setCodigo(codigo);
+            maquina.setDescricao(descricoes.get(i));
+            maquina.setSetor(setores.get(setorIndex));
+            maquina.setStatus(StatusMaquina.ATIVA);
+            maquinas.add(maquinaRepository.save(maquina));
         }
         return maquinas;
     }
 
-    // ------------------------------------------------------------------
-    // Pecas
-    // ------------------------------------------------------------------
+    private int intervaloPreventivoDaMaquina(int indiceMaquina) {
+        return INTERVALOS_CICLO[indiceMaquina % INTERVALOS_CICLO.length];
+    }
+
+    // Indices das 4 maquinas problematicas (concentram as corretivas) e as 10 que recebem 0 ou 1 corretiva isolada.
+    private static final int[] MAQUINAS_PROBLEMATICAS = {2, 8, 13, 19};
+    private static final int[] MAQUINAS_CORRETIVA_ISOLADA = {0, 3, 6, 9, 11, 14, 16, 18, 21, 24};
 
     private record PecaSeed(
             String nome, String categoria, UnidadeMedida unidadeMedida, String localizacaoFisica,
-            int quantidadeAtual, int estoqueMinimo, String custoUnitario
+            int estoqueMinimo
     ) {
     }
 
     private List<Peca> gerarPecas() {
         List<PecaSeed> seeds = List.of(
-                new PecaSeed("Rolamento 6205", "Rolamentos", UnidadeMedida.UN, "Prateleira A1", 45, 10, "45.90"),
-                new PecaSeed("Rolamento 6206", "Rolamentos", UnidadeMedida.UN, "Prateleira A1", 3, 10, "52.30"),
-                new PecaSeed("Correia Dentada A47", "Transmissao", UnidadeMedida.UN, "Prateleira B2", 22, 5, "89.50"),
-                new PecaSeed("Correia em V B52", "Transmissao", UnidadeMedida.UN, "Prateleira B2", 18, 5, "76.20"),
-                new PecaSeed("Oleo Hidraulico ISO 68", "Lubrificantes", UnidadeMedida.L, "Deposito C", 120, 40, "18.30"),
-                new PecaSeed("Oleo Hidraulico ISO 32", "Lubrificantes", UnidadeMedida.L, "Deposito C", 95, 30, "17.10"),
-                new PecaSeed("Eletrodo de Solda E6013", "Consumiveis de Solda", UnidadeMedida.KG, "Prateleira D1", 60, 15, "25.00"),
-                new PecaSeed("Arame de Solda MIG", "Consumiveis de Solda", UnidadeMedida.KG, "Prateleira D1", 48, 15, "32.40"),
-                new PecaSeed("Eletrodo de Solda E7018", "Consumiveis de Solda", UnidadeMedida.CAIXA, "Prateleira D2", 25, 8, "68.90"),
-                new PecaSeed("Disjuntor Bipolar 32A", "Eletrica", UnidadeMedida.UN, "Armario E1", 2, 8, "34.50"),
-                new PecaSeed("Contator Tripolar 25A", "Eletrica", UnidadeMedida.UN, "Armario E1", 14, 6, "58.70"),
-                new PecaSeed("Sensor Indutivo M12", "Eletrica", UnidadeMedida.UN, "Armario E1", 20, 6, "42.00"),
-                new PecaSeed("Valvula Solenoide 24V", "Pneumatica", UnidadeMedida.UN, "Prateleira F1", 16, 5, "95.00"),
-                new PecaSeed("Cilindro Pneumatico 100mm", "Pneumatica", UnidadeMedida.UN, "Prateleira F1", 12, 4, "210.00"),
-                new PecaSeed("Filtro de Ar Comprimido", "Pneumatica", UnidadeMedida.UN, "Prateleira F2", 30, 10, "27.80"),
-                new PecaSeed("Graxa Industrial Multiuso", "Lubrificantes", UnidadeMedida.KG, "Deposito C", 55, 15, "22.60"),
-                new PecaSeed("Parafuso Sextavado M8x30", "Fixadores", UnidadeMedida.CAIXA, "Prateleira G1", 40, 10, "35.00"),
-                new PecaSeed("Parafuso Sextavado M10x40", "Fixadores", UnidadeMedida.CAIXA, "Prateleira G1", 32, 10, "42.00"),
-                new PecaSeed("Porca Sextavada M8", "Fixadores", UnidadeMedida.CAIXA, "Prateleira G2", 4, 10, "18.00"),
-                new PecaSeed("Arruela de Pressao M8", "Fixadores", UnidadeMedida.PACOTE, "Prateleira G2", 28, 8, "12.50"),
-                new PecaSeed("Retentor de Oleo 30x47x7", "Vedacao", UnidadeMedida.UN, "Prateleira H1", 24, 8, "15.90"),
-                new PecaSeed("Retentor de Oleo 40x62x8", "Vedacao", UnidadeMedida.UN, "Prateleira H1", 19, 8, "17.40"),
-                new PecaSeed("Anel O-ring Viton 20mm", "Vedacao", UnidadeMedida.UN, "Prateleira H2", 50, 15, "3.80"),
-                new PecaSeed("Massa Epoxi para Vedacao", "Vedacao", UnidadeMedida.SACO, "Prateleira H2", 3, 6, "48.00"),
-                new PecaSeed("Mangueira Hidraulica 1/2 polegada", "Hidraulica", UnidadeMedida.M, "Deposito C", 80, 20, "14.20"),
-                new PecaSeed("Cabo Eletrico Flexivel 2,5mm2", "Eletrica", UnidadeMedida.M, "Armario E2", 200, 50, "3.20"),
-                new PecaSeed("Lona Abrasiva Grao 80", "Abrasivos", UnidadeMedida.M2, "Prateleira I1", 35, 10, "22.00"),
-                new PecaSeed("Disco de Corte 7 polegadas", "Abrasivos", UnidadeMedida.CAIXA, "Prateleira I1", 18, 5, "62.00"),
-                new PecaSeed("Disco de Desbaste 4.1/2 polegadas", "Abrasivos", UnidadeMedida.UN, "Prateleira I2", 60, 20, "8.50"),
-                new PecaSeed("Tinta Esmalte Sintetico Cinza", "Tintas", UnidadeMedida.L, "Deposito Pintura", 40, 12, "55.00"),
-                new PecaSeed("Tinta Primer Anticorrosivo", "Tintas", UnidadeMedida.L, "Deposito Pintura", 36, 12, "62.00"),
-                new PecaSeed("Solvente Redutor", "Tintas", UnidadeMedida.ML, "Deposito Pintura", 5000, 1000, "0.08"),
-                new PecaSeed("Bico de Pistola de Pintura", "Pintura", UnidadeMedida.UN, "Prateleira J1", 4, 6, "89.00"),
-                new PecaSeed("Rolamento de Esfera 6304", "Rolamentos", UnidadeMedida.UN, "Prateleira A2", 28, 8, "61.50"),
-                new PecaSeed("Chaveta Metalica 8x7x40", "Fixadores", UnidadeMedida.UN, "Prateleira G3", 45, 10, "6.80"),
-                new PecaSeed("Estopa Industrial", "Consumiveis Gerais", UnidadeMedida.KG, "Deposito Geral", 25, 8, "14.00"),
-                new PecaSeed("Fusivel NH Tamanho 00", "Eletrica", UnidadeMedida.UN, "Armario E2", 22, 8, "19.90"),
-                new PecaSeed("Lampada Sinalizadora LED 24V", "Eletrica", UnidadeMedida.UN, "Armario E2", 2, 6, "11.30"),
-                new PecaSeed("Correia Poly-V", "Transmissao", UnidadeMedida.UN, "Prateleira B3", 16, 5, "68.00"),
-                new PecaSeed("Rolamento de Rolo Conico 30205", "Rolamentos", UnidadeMedida.UN, "Prateleira A2", 12, 4, "112.00")
+                new PecaSeed("Rolamento 6205", "Rolamentos", UnidadeMedida.UN, "Prateleira A1", 10),
+                new PecaSeed("Rolamento 6206", "Rolamentos", UnidadeMedida.UN, "Prateleira A1", 10),
+                new PecaSeed("Correia Dentada A47", "Transmissao", UnidadeMedida.UN, "Prateleira B2", 5),
+                new PecaSeed("Correia em V B52", "Transmissao", UnidadeMedida.UN, "Prateleira B2", 5),
+                new PecaSeed("Oleo Hidraulico ISO 68", "Lubrificantes", UnidadeMedida.L, "Deposito C", 40),
+                new PecaSeed("Oleo Hidraulico ISO 32", "Lubrificantes", UnidadeMedida.L, "Deposito C", 30),
+                new PecaSeed("Eletrodo de Solda E6013", "Consumiveis de Solda", UnidadeMedida.KG, "Prateleira D1", 15),
+                new PecaSeed("Arame de Solda MIG", "Consumiveis de Solda", UnidadeMedida.KG, "Prateleira D1", 15),
+                new PecaSeed("Eletrodo de Solda E7018", "Consumiveis de Solda", UnidadeMedida.CAIXA, "Prateleira D2", 8),
+                new PecaSeed("Disjuntor Bipolar 32A", "Eletrica", UnidadeMedida.UN, "Armario E1", 8),
+                new PecaSeed("Contator Tripolar 25A", "Eletrica", UnidadeMedida.UN, "Armario E1", 6),
+                new PecaSeed("Sensor Indutivo M12", "Eletrica", UnidadeMedida.UN, "Armario E1", 6),
+                new PecaSeed("Valvula Solenoide 24V", "Pneumatica", UnidadeMedida.UN, "Prateleira F1", 5),
+                new PecaSeed("Cilindro Pneumatico 100mm", "Pneumatica", UnidadeMedida.UN, "Prateleira F1", 4),
+                new PecaSeed("Filtro de Ar Comprimido", "Pneumatica", UnidadeMedida.UN, "Prateleira F2", 10),
+                new PecaSeed("Graxa Industrial Multiuso", "Lubrificantes", UnidadeMedida.KG, "Deposito C", 15),
+                new PecaSeed("Parafuso Sextavado M8x30", "Fixadores", UnidadeMedida.CAIXA, "Prateleira G1", 10),
+                new PecaSeed("Parafuso Sextavado M10x40", "Fixadores", UnidadeMedida.CAIXA, "Prateleira G1", 10),
+                new PecaSeed("Porca Sextavada M8", "Fixadores", UnidadeMedida.CAIXA, "Prateleira G2", 10),
+                new PecaSeed("Arruela de Pressao M8", "Fixadores", UnidadeMedida.PACOTE, "Prateleira G2", 8),
+                new PecaSeed("Retentor de Oleo 30x47x7", "Vedacao", UnidadeMedida.UN, "Prateleira H1", 8),
+                new PecaSeed("Retentor de Oleo 40x62x8", "Vedacao", UnidadeMedida.UN, "Prateleira H1", 8),
+                new PecaSeed("Anel O-ring Viton 20mm", "Vedacao", UnidadeMedida.UN, "Prateleira H2", 15),
+                new PecaSeed("Massa Epoxi para Vedacao", "Vedacao", UnidadeMedida.SACO, "Prateleira H2", 6),
+                new PecaSeed("Mangueira Hidraulica 1/2 polegada", "Hidraulica", UnidadeMedida.M, "Deposito C", 20),
+                new PecaSeed("Cabo Eletrico Flexivel 2,5mm2", "Eletrica", UnidadeMedida.M, "Armario E2", 50),
+                new PecaSeed("Lona Abrasiva Grao 80", "Abrasivos", UnidadeMedida.M2, "Prateleira I1", 10),
+                new PecaSeed("Disco de Corte 7 polegadas", "Abrasivos", UnidadeMedida.CAIXA, "Prateleira I1", 5),
+                new PecaSeed("Disco de Desbaste 4.1/2 polegadas", "Abrasivos", UnidadeMedida.UN, "Prateleira I2", 20),
+                new PecaSeed("Tinta Esmalte Sintetico Cinza", "Tintas", UnidadeMedida.L, "Deposito Pintura", 12),
+                new PecaSeed("Tinta Primer Anticorrosivo", "Tintas", UnidadeMedida.L, "Deposito Pintura", 12),
+                new PecaSeed("Solvente Redutor", "Tintas", UnidadeMedida.ML, "Deposito Pintura", 1000),
+                new PecaSeed("Bico de Pistola de Pintura", "Pintura", UnidadeMedida.UN, "Prateleira J1", 6),
+                new PecaSeed("Rolamento de Esfera 6304", "Rolamentos", UnidadeMedida.UN, "Prateleira A2", 8),
+                new PecaSeed("Chaveta Metalica 8x7x40", "Fixadores", UnidadeMedida.UN, "Prateleira G3", 10),
+                new PecaSeed("Estopa Industrial", "Consumiveis Gerais", UnidadeMedida.KG, "Deposito Geral", 8),
+                new PecaSeed("Fusivel NH Tamanho 00", "Eletrica", UnidadeMedida.UN, "Armario E2", 8),
+                new PecaSeed("Lampada Sinalizadora LED 24V", "Eletrica", UnidadeMedida.UN, "Armario E2", 6),
+                new PecaSeed("Correia Poly-V", "Transmissao", UnidadeMedida.UN, "Prateleira B3", 5),
+                new PecaSeed("Rolamento de Rolo Conico 30205", "Rolamentos", UnidadeMedida.UN, "Prateleira A2", 4)
         );
 
         List<Peca> pecas = new ArrayList<>();
         for (int i = 0; i < seeds.size(); i++) {
             PecaSeed seed = seeds.get(i);
-            String codigo = "PEC-%03d".formatted(i + 1);
-            pecas.add(criarPeca(
-                    codigo, seed.nome(), seed.categoria(), seed.unidadeMedida(), seed.localizacaoFisica(),
-                    seed.quantidadeAtual(), seed.estoqueMinimo(), seed.custoUnitario()
-            ));
+            Peca peca = new Peca();
+            peca.setCodigo("PEC-%03d".formatted(i + 1));
+            peca.setNome(seed.nome());
+            peca.setCategoria(seed.categoria());
+            peca.setUnidadeMedida(seed.unidadeMedida());
+            peca.setLocalizacaoFisica(seed.localizacaoFisica());
+            peca.setQuantidadeAtual(0);
+            peca.setEstoqueMinimo(seed.estoqueMinimo());
+            pecas.add(pecaRepository.save(peca));
         }
         return pecas;
     }
 
-    // ------------------------------------------------------------------
-    // Tecnicos
-    // ------------------------------------------------------------------
-
-    private record TecnicoSeed(String nome, String salarioMensal, String cargaHorariaDiaria) {
-    }
+    // 6 pecas deliberadamente deixadas abaixo do minimo ao final (indices fixos, todos com estoqueMinimo >= 4).
+    private static final Set<Integer> PECAS_ABAIXO_DO_MINIMO = Set.of(1, 9, 12, 18, 27, 38);
 
     private List<Tecnico> gerarTecnicos() {
-        List<TecnicoSeed> seeds = List.of(
-                new TecnicoSeed("Carlos Eduardo Santos", "3200.00", "8"),
-                new TecnicoSeed("Roberto Lima Ferreira", "3450.00", "8"),
-                new TecnicoSeed("Marcos Paulo Oliveira", "2980.00", "7"),
-                new TecnicoSeed("Fernanda Souza Almeida", "3800.00", "7.5"),
-                new TecnicoSeed("Juliana Ribeiro Costa", "4150.00", "8")
+        List<BigDecimal> custosPorHoraAlvo = List.of(
+                new BigDecimal("35.00"), new BigDecimal("42.00"), new BigDecimal("50.00"),
+                new BigDecimal("58.00"), new BigDecimal("70.00")
+        );
+        List<String> nomes = List.of(
+                "Carlos Eduardo Santos", "Roberto Lima Ferreira", "Marcos Paulo Oliveira",
+                "Fernanda Souza Almeida", "Juliana Ribeiro Costa"
         );
 
         List<Tecnico> tecnicos = new ArrayList<>();
-        for (TecnicoSeed seed : seeds) {
-            tecnicos.add(criarTecnico(seed.nome(), seed.salarioMensal(), seed.cargaHorariaDiaria()));
+        for (int i = 0; i < nomes.size(); i++) {
+            BigDecimal cargaHorariaDiaria = new BigDecimal("8");
+            BigDecimal horasMensais = cargaHorariaDiaria.multiply(new BigDecimal("22"));
+            BigDecimal salarioMensal = custosPorHoraAlvo.get(i).multiply(horasMensais);
+
+            Tecnico tecnico = new Tecnico();
+            tecnico.setNome(nomes.get(i));
+            tecnico.setSalarioMensal(salarioMensal);
+            tecnico.setCargaHorariaDiaria(cargaHorariaDiaria);
+            tecnico.setAtivo(true);
+            tecnicos.add(tecnicoRepository.save(tecnico));
         }
         return tecnicos;
     }
 
     // ------------------------------------------------------------------
-    // Orcamento mensal
-    // ------------------------------------------------------------------
-
-    private void gerarOrcamentosMensais(Random random) {
-        LocalDateTime agora = LocalDateTime.now();
-        for (int i = 0; i < 12; i++) {
-            LocalDateTime referencia = agora.minusMonths(i);
-            BigDecimal valor = BigDecimal.valueOf(60000 + random.nextInt(20001));
-            OrcamentoMensal orcamento = new OrcamentoMensal();
-            orcamento.setMes(referencia.getMonthValue());
-            orcamento.setAno(referencia.getYear());
-            orcamento.setValorPlanejado(valor);
-            orcamentoMensalRepository.save(orcamento);
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Movimentacoes de entrada avulsas
-    // ------------------------------------------------------------------
-
-    private void gerarMovimentacoesEntradaAvulsas(List<Peca> pecasDisponiveis, Random random) {
-        int quantidadeEntradas = 10;
-        for (int i = 0; i < quantidadeEntradas; i++) {
-            Peca peca = pecasDisponiveis.get(random.nextInt(pecasDisponiveis.size()));
-            int quantidade = 10 + random.nextInt(41);
-            movimentacaoEstoqueService.registrarEntrada(
-                    peca.getId(), quantidade, "Reposicao de estoque - compra programada"
-            );
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Manutencoes
+    // Fase 1: planejamento em memoria (preventivas periodicas + corretivas concentradas)
     // ------------------------------------------------------------------
 
     private static final List<String> PROBLEMAS_CORRETIVA = List.of(
-            "Ruido anormal no rolamento do eixo principal",
-            "Vazamento de oleo hidraulico identificado",
-            "Maquina parou de funcionar durante operacao",
-            "Falha no sistema eletrico de comando",
-            "Superaquecimento do motor durante uso continuo",
-            "Vibracao excessiva na estrutura da maquina",
-            "Sensor de posicao apresentando leitura incorreta",
-            "Correia de transmissao rompida",
-            "Painel de controle travando intermitentemente",
-            "Vazamento de ar no sistema pneumatico"
+            "Ruido anormal no rolamento do eixo principal", "Vazamento de oleo hidraulico identificado",
+            "Maquina parou de funcionar durante operacao", "Falha no sistema eletrico de comando",
+            "Superaquecimento do motor durante uso continuo", "Vibracao excessiva na estrutura da maquina",
+            "Sensor de posicao apresentando leitura incorreta", "Correia de transmissao rompida",
+            "Painel de controle travando intermitentemente", "Vazamento de ar no sistema pneumatico"
     );
 
     private static final List<String> PROBLEMAS_PREVENTIVA = List.of(
-            "Troca de oleo hidraulico programada",
-            "Lubrificacao geral dos componentes moveis",
-            "Inspecao periodica do sistema eletrico",
-            "Verificacao e calibracao de sensores",
-            "Substituicao preventiva de correias e filtros",
-            "Manutencao preventiva trimestral programada",
-            "Limpeza e inspecao do sistema pneumatico",
-            "Revisao geral conforme plano de manutencao"
+            "Troca de oleo hidraulico programada", "Lubrificacao geral dos componentes moveis",
+            "Inspecao periodica do sistema eletrico", "Verificacao e calibracao de sensores",
+            "Substituicao preventiva de correias e filtros", "Manutencao preventiva trimestral programada",
+            "Limpeza e inspecao do sistema pneumatico", "Revisao geral conforme plano de manutencao"
     );
 
     private static final List<String> DESCRICOES_SERVICO = List.of(
@@ -358,261 +367,498 @@ public class AdminController {
     );
 
     private static final List<String> FORNECEDORES_TERCEIRO = List.of(
-            "Metal Service Manutencoes Ltda",
-            "TecnoSolda Servicos Industriais",
-            "ElexPro Manutencao Eletrica",
-            "Hidraulica Forte Servicos",
-            "Usimaq Retifica e Usinagem"
+            "Metal Service Manutencoes Ltda", "TecnoSolda Servicos Industriais",
+            "ElexPro Manutencao Eletrica", "Hidraulica Forte Servicos", "Usimaq Retifica e Usinagem"
     );
 
     private static final List<String> DESCRICOES_TERCEIRO = List.of(
-            "Servico especializado de retifica externa",
-            "Calibracao e manutencao de painel eletrico",
-            "Solda especializada em liga metalica",
-            "Manutencao hidraulica externa com pecas proprias",
+            "Servico especializado de retifica externa", "Calibracao e manutencao de painel eletrico",
+            "Solda especializada em liga metalica", "Manutencao hidraulica externa com pecas proprias",
             "Servico terceirizado de balanceamento"
     );
 
-    // distribuicao nao uniforme das 94 manutencoes concluidas pelos ultimos 12 meses (indice 0 = mes atual)
-    private static final int[] DISTRIBUICAO_MESES = {7, 7, 7, 8, 9, 10, 11, 9, 8, 7, 6, 5};
+    private record EventoAlvo(LocalDate dataAlvo, boolean corretiva) {
+    }
 
-    private void gerarManutencoes(
-            List<Maquina> maquinas, List<Peca> pecasParaMovimentacao, Map<Long, Integer> estoqueSimulado,
-            List<Tecnico> tecnicos, Random random
+    private record TecnicoDia(int indiceTecnico, LocalDate data, BigDecimal horas) {
+    }
+
+    private record TerceiroPlano(BigDecimal valor, String descricao, String fornecedor, LocalDate dataApontamento, BigDecimal horas) {
+    }
+
+    private record ConsumoPeca(int indicePeca, int quantidade) {
+    }
+
+    private record PlanoOs(
+            int indiceMaquina,
+            TipoManutencao tipo,
+            String problema,
+            LocalDate dataAbertura,
+            LocalDate dataParada,
+            LocalDate dataInicio,
+            LocalDate dataConclusao,
+            String descricaoServico,
+            String condicoesSeguranca,
+            boolean maquinaLiberadaParaUso,
+            List<TecnicoDia> apontamentos,
+            TerceiroPlano terceiro,
+            List<ConsumoPeca> consumos
     ) {
-        LocalDateTime agora = LocalDateTime.now();
+    }
 
-        for (int mesesAtras = 0; mesesAtras < DISTRIBUICAO_MESES.length; mesesAtras++) {
-            int quantidade = DISTRIBUICAO_MESES[mesesAtras];
-            int minDiasAtras = mesesAtras == 0 ? 5 : 0;
-            for (int i = 0; i < quantidade; i++) {
-                LocalDateTime dataAbertura = agora.minusMonths(mesesAtras)
-                        .minusDays(minDiasAtras + random.nextInt(23));
-                gerarManutencaoConcluida(maquinas, pecasParaMovimentacao, estoqueSimulado, tecnicos, random, dataAbertura);
+    private List<PlanoOs> planejarManutencoes(
+            List<Maquina> maquinas, List<Tecnico> tecnicos, List<Peca> pecas, LocalDate hoje, Random random
+    ) {
+        LocalDate inicioJanela = hoje.minusMonths(24);
+
+        Map<Integer, List<EventoAlvo>> eventosPorMaquina = new LinkedHashMap<>();
+        int totalPreventivasAlvo = 0;
+        for (int i = 0; i < maquinas.size(); i++) {
+            List<EventoAlvo> eventos = new ArrayList<>();
+            int intervalo = intervaloPreventivoDaMaquina(i);
+            LocalDate cursor = inicioJanela.plusDays(random.nextInt(20));
+            while (!cursor.isAfter(hoje)) {
+                int jitter = random.nextInt(21) - 10;
+                eventos.add(new EventoAlvo(cursor.plusDays(jitter), false));
+                totalPreventivasAlvo++;
+                cursor = cursor.plusMonths(intervalo);
+            }
+            eventosPorMaquina.put(i, eventos);
+        }
+
+        // C = P/4 faz preventiva/(preventiva+corretiva) = 80% exatamente (alvo: 80% +-2 pontos).
+        int totalCorretivasAlvo = Math.max(10, Math.round(totalPreventivasAlvo / 4.0f));
+
+        // >=80% concentrado nas 4 problematicas (minimo exigido e' 60%); o restante cabe nas 10 isoladas
+        // (0 ou 1 cada); se sobrar mais do que 10 slots isolados, o excedente volta para as problematicas
+        // em vez de ser descartado (descartar quebraria a proporcao 80/20 alvo).
+        int porMaquinaProblematica = Math.max(3, Math.round(totalCorretivasAlvo * 0.8f / MAQUINAS_PROBLEMATICAS.length));
+        int corretivasAlocadas = porMaquinaProblematica * MAQUINAS_PROBLEMATICAS.length;
+        int restantes = Math.max(0, totalCorretivasAlvo - corretivasAlocadas);
+        int overflow = Math.max(0, restantes - MAQUINAS_CORRETIVA_ISOLADA.length);
+        int isoladasUsadas = Math.min(restantes, MAQUINAS_CORRETIVA_ISOLADA.length);
+
+        for (int p = 0; p < MAQUINAS_PROBLEMATICAS.length; p++) {
+            int indice = MAQUINAS_PROBLEMATICAS[p];
+            int extra = overflow / MAQUINAS_PROBLEMATICAS.length + (p < overflow % MAQUINAS_PROBLEMATICAS.length ? 1 : 0);
+            for (int j = 0; j < porMaquinaProblematica + extra; j++) {
+                LocalDate data = inicioJanela.plusDays(random.nextInt((int) (24 * 30.4)));
+                eventosPorMaquina.get(indice).add(new EventoAlvo(data, true));
+            }
+        }
+        for (int i = 0; i < isoladasUsadas; i++) {
+            int indice = MAQUINAS_CORRETIVA_ISOLADA[i];
+            LocalDate data = inicioJanela.plusDays(random.nextInt((int) (24 * 30.4)));
+            eventosPorMaquina.get(indice).add(new EventoAlvo(data, true));
+        }
+
+        // Preventivas extras (mesma proporcao 4 preventivas : 1 corretiva) para manter o total de OS
+        // concluidas em "cerca de 200 a 220"; entram na mesma lista de eventos, logo respeitam o cursor
+        // anti-sobreposicao do laco abaixo.
+        int totalAlvoAproximado = 210;
+        int faltamPreventivas = Math.max(0, totalAlvoAproximado - totalPreventivasAlvo - (porMaquinaProblematica * MAQUINAS_PROBLEMATICAS.length + overflow + isoladasUsadas));
+        for (int i = 0; i < faltamPreventivas; i++) {
+            int indice = i % maquinas.size();
+            LocalDate data = inicioJanela.plusDays(random.nextInt((int) (24 * 30.4)));
+            eventosPorMaquina.get(indice).add(new EventoAlvo(data, false));
+        }
+
+        List<PlanoOs> plano = new ArrayList<>();
+        for (Map.Entry<Integer, List<EventoAlvo>> entry : eventosPorMaquina.entrySet()) {
+            int indiceMaquina = entry.getKey();
+            List<EventoAlvo> eventos = new ArrayList<>(entry.getValue());
+            eventos.sort(Comparator.comparing(EventoAlvo::dataAlvo));
+
+            LocalDate cursor = inicioJanela;
+            for (EventoAlvo evento : eventos) {
+                LocalDate dataBase = evento.dataAlvo().isBefore(cursor) ? cursor : evento.dataAlvo();
+
+                LocalDate dataParada = null;
+                LocalDate dataInicio;
+                LocalDate dataConclusao;
+                if (evento.corretiva()) {
+                    dataParada = dataBase;
+                    dataInicio = dataParada.plusDays(random.nextInt(6));
+                    dataConclusao = dataInicio.plusDays(random.nextInt(4));
+                } else {
+                    dataInicio = dataBase;
+                    dataConclusao = dataBase;
+                }
+                if (dataConclusao.isAfter(hoje)) {
+                    continue;
+                }
+
+                LocalDate dataAberturaCandidata = evento.corretiva() ? dataParada : dataInicio.minusDays(1);
+                LocalDate dataAbertura = dataAberturaCandidata.isBefore(inicioJanela) ? dataInicio : dataAberturaCandidata;
+
+                TipoManutencao tipo = evento.corretiva() ? TipoManutencao.CORRETIVA : TipoManutencao.PREVENTIVA;
+                List<String> problemas = evento.corretiva() ? PROBLEMAS_CORRETIVA : PROBLEMAS_PREVENTIVA;
+
+                int numeroPessoas = evento.corretiva() ? 1 + random.nextInt(3) : 1;
+                List<Integer> indicesTecnicos = escolherIndices(tecnicos.size(), numeroPessoas, random);
+
+                List<TecnicoDia> apontamentos = new ArrayList<>();
+                for (LocalDate dia = dataInicio; !dia.isAfter(dataConclusao); dia = dia.plusDays(1)) {
+                    for (int indiceTecnico : indicesTecnicos) {
+                        BigDecimal horas = evento.corretiva()
+                                ? BigDecimal.valueOf(1 + random.nextInt(8))
+                                : BigDecimal.valueOf(1 + random.nextInt(4));
+                        apontamentos.add(new TecnicoDia(indiceTecnico, dia, horas));
+                    }
+                }
+
+                TerceiroPlano terceiro = null;
+                if (evento.corretiva() && random.nextDouble() < 0.15) {
+                    BigDecimal valorNota = BigDecimal.valueOf(400 + random.nextInt(5601));
+                    long diasOs = dataInicio.until(dataConclusao).getDays();
+                    LocalDate dataApontamentoTerceiro = dataInicio.plusDays(diasOs <= 0 ? 0 : random.nextInt((int) diasOs + 1));
+                    terceiro = new TerceiroPlano(
+                            valorNota,
+                            DESCRICOES_TERCEIRO.get(random.nextInt(DESCRICOES_TERCEIRO.size())),
+                            FORNECEDORES_TERCEIRO.get(random.nextInt(FORNECEDORES_TERCEIRO.size())),
+                            dataApontamentoTerceiro,
+                            BigDecimal.valueOf(1 + random.nextInt(8))
+                    );
+                }
+
+                List<ConsumoPeca> consumos = new ArrayList<>();
+                if (evento.corretiva() && random.nextDouble() < 0.5) {
+                    int numeroPecas = 1 + random.nextInt(2);
+                    Set<Integer> usadas = new HashSet<>();
+                    for (int k = 0; k < numeroPecas; k++) {
+                        int indicePeca = random.nextInt(pecas.size());
+                        if (usadas.add(indicePeca)) {
+                            consumos.add(new ConsumoPeca(indicePeca, 1 + random.nextInt(3)));
+                        }
+                    }
+                }
+
+                plano.add(new PlanoOs(
+                        indiceMaquina, tipo, problemas.get(random.nextInt(problemas.size())),
+                        dataAbertura, dataParada, dataInicio, dataConclusao,
+                        DESCRICOES_SERVICO.get(random.nextInt(DESCRICOES_SERVICO.size())),
+                        CONDICOES_SEGURANCA.get(random.nextInt(CONDICOES_SEGURANCA.size())),
+                        random.nextDouble() < 0.9,
+                        apontamentos, terceiro, consumos
+                ));
+
+                cursor = dataConclusao.plusDays(1);
             }
         }
 
-        gerarBacklogPendente(maquinas, random);
+        garantirMinimoNoMesAtual(plano, maquinas.size(), tecnicos.size(), hoje, random);
+        return plano;
     }
 
-    private void gerarManutencaoConcluida(
-            List<Maquina> maquinas, List<Peca> pecasParaMovimentacao, Map<Long, Integer> estoqueSimulado,
-            List<Tecnico> tecnicos, Random random, LocalDateTime dataAbertura
-    ) {
-        Maquina maquina = maquinas.get(random.nextInt(maquinas.size()));
-        boolean corretiva = random.nextDouble() < 0.65;
-        TipoManutencao tipo = corretiva ? TipoManutencao.CORRETIVA : TipoManutencao.PREVENTIVA;
-        List<String> problemas = corretiva ? PROBLEMAS_CORRETIVA : PROBLEMAS_PREVENTIVA;
-        String problema = problemas.get(random.nextInt(problemas.size()));
-
-        Manutencao manutencao = criarManutencao(maquina, problema, tipo);
-        definirDataAberturaHistorica(manutencao, dataAbertura);
-
-        vincularResponsaveis(manutencao, tecnicos, random);
-
-        double chancePeca = corretiva ? 0.65 : 0.15;
-        if (random.nextDouble() < chancePeca) {
-            registrarUsoDePecas(manutencao, pecasParaMovimentacao, estoqueSimulado, random);
-        }
-
-        LocalDateTime dataInicio = dataAbertura.plusHours(random.nextInt(48));
-        int duracaoHoras = corretiva ? 2 + random.nextInt(71) : 4 + random.nextInt(45);
-        LocalDateTime dataConclusao = dataInicio.plusHours(duracaoHoras);
-
-        concluirManutencao(
-                manutencao,
-                DESCRICOES_SERVICO.get(random.nextInt(DESCRICOES_SERVICO.size())),
-                CONDICOES_SEGURANCA.get(random.nextInt(CONDICOES_SEGURANCA.size())),
-                random.nextDouble() < 0.9,
-                dataInicio,
-                dataConclusao
-        );
-    }
-
-    private void vincularResponsaveis(Manutencao manutencao, List<Tecnico> tecnicos, Random random) {
-        double r = random.nextDouble();
-        if (r < 0.60) {
-            vincularTecnico(manutencao, tecnicos.get(random.nextInt(tecnicos.size())), random);
-        } else if (r < 0.80) {
-            int quantidadeTecnicos = 2 + (random.nextBoolean() ? 1 : 0);
-            Set<Integer> indicesEscolhidos = new HashSet<>();
-            while (indicesEscolhidos.size() < Math.min(quantidadeTecnicos, tecnicos.size())) {
-                indicesEscolhidos.add(random.nextInt(tecnicos.size()));
-            }
-            for (int indice : indicesEscolhidos) {
-                vincularTecnico(manutencao, tecnicos.get(indice), random);
-            }
-        } else if (r < 0.95) {
-            vincularServicoTerceiro(manutencao, random);
-        } else {
-            vincularTecnico(manutencao, tecnicos.get(random.nextInt(tecnicos.size())), random);
-            vincularServicoTerceiro(manutencao, random);
-        }
-    }
-
-    private void registrarUsoDePecas(
-            Manutencao manutencao, List<Peca> pecasParaMovimentacao, Map<Long, Integer> estoqueSimulado, Random random
-    ) {
-        int numeroPecas = 1 + random.nextInt(3);
-        Set<Long> pecasUsadasNestaManutencao = new HashSet<>();
-        for (int i = 0; i < numeroPecas; i++) {
-            Peca peca = pecasParaMovimentacao.get(random.nextInt(pecasParaMovimentacao.size()));
-            if (!pecasUsadasNestaManutencao.add(peca.getId())) {
-                continue;
-            }
-            int quantidade = 1 + random.nextInt(5);
-            int estoqueAtual = estoqueSimulado.getOrDefault(peca.getId(), 0);
-            if (estoqueAtual < quantidade) {
-                continue;
-            }
-            movimentacaoEstoqueService.registrarSaida(
-                    peca.getId(), manutencao.getId(), quantidade, "Peca utilizada durante o servico de manutencao"
+    // Escolhe a primeira maquina (entre as "qtdMaquinas") sem nenhuma OS planejada cobrindo "data".
+    private int escolherMaquinaLivreEm(List<PlanoOs> plano, int qtdMaquinas, LocalDate data, int offset) {
+        for (int tentativa = 0; tentativa < qtdMaquinas; tentativa++) {
+            int indice = (offset + tentativa) % qtdMaquinas;
+            boolean ocupada = plano.stream().anyMatch(os ->
+                    os.indiceMaquina() == indice
+                            && !data.isBefore(os.dataInicio())
+                            && !data.isAfter(os.dataConclusao())
             );
-            estoqueSimulado.put(peca.getId(), estoqueAtual - quantidade);
+            if (!ocupada) return indice;
+        }
+        return offset % qtdMaquinas; // 25 maquinas e no maximo poucas OS no dia: nao deveria chegar aqui
+    }
+
+    private void garantirMinimoNoMesAtual(List<PlanoOs> plano, int qtdMaquinas, int qtdTecnicos, LocalDate hoje, Random random) {
+        YearMonth mesAtual = YearMonth.from(hoje);
+        long quantidadeNoMes = plano.stream()
+                .filter(os -> YearMonth.from(os.dataConclusao()).equals(mesAtual))
+                .count();
+
+        for (long i = quantidadeNoMes; i < 3; i++) {
+            int indiceMaquina = escolherMaquinaLivreEm(plano, qtdMaquinas, hoje, (int) i);
+            List<TecnicoDia> apontamentos = List.of(
+                    new TecnicoDia((int) (i % qtdTecnicos), hoje, BigDecimal.valueOf(1 + random.nextInt(4)))
+            );
+            plano.add(new PlanoOs(
+                    indiceMaquina, TipoManutencao.PREVENTIVA, PROBLEMAS_PREVENTIVA.get(0),
+                    hoje, null, hoje, hoje,
+                    DESCRICOES_SERVICO.get(0), CONDICOES_SEGURANCA.get(0), true,
+                    apontamentos, null, List.of()
+            ));
         }
     }
 
-    private void gerarBacklogPendente(List<Maquina> maquinas, Random random) {
-        LocalDateTime agora = LocalDateTime.now();
-
-        for (int i = 0; i < 4; i++) {
-            Maquina maquina = maquinas.get(random.nextInt(maquinas.size()));
-            boolean corretiva = random.nextDouble() < 0.65;
-            TipoManutencao tipo = corretiva ? TipoManutencao.CORRETIVA : TipoManutencao.PREVENTIVA;
-            List<String> problemas = corretiva ? PROBLEMAS_CORRETIVA : PROBLEMAS_PREVENTIVA;
-            String problema = problemas.get(random.nextInt(problemas.size()));
-
-            Manutencao manutencao = criarManutencao(maquina, problema, tipo);
-            definirDataAberturaHistorica(manutencao, agora.minusDays(1 + random.nextInt(10)));
+    private List<Integer> escolherIndices(int tamanho, int quantidade, Random random) {
+        Set<Integer> indices = new HashSet<>();
+        int alvo = Math.min(quantidade, tamanho);
+        while (indices.size() < alvo) {
+            indices.add(random.nextInt(tamanho));
         }
+        return new ArrayList<>(indices);
+    }
 
-        for (int i = 0; i < 2; i++) {
-            Maquina maquina = maquinas.get(random.nextInt(maquinas.size()));
-            String problema = PROBLEMAS_CORRETIVA.get(random.nextInt(PROBLEMAS_CORRETIVA.size()));
+    // ------------------------------------------------------------------
+    // Fase 3: materializacao das OS planejadas (estoque ja disponivel)
+    // ------------------------------------------------------------------
 
-            Manutencao manutencao = criarManutencao(maquina, problema, TipoManutencao.CORRETIVA);
-            LocalDateTime dataAbertura = agora.minusDays(1 + random.nextInt(10));
-            definirDataAberturaHistorica(manutencao, dataAbertura);
-            manutencao.setStatus(StatusManutencao.EM_ANDAMENTO);
-            manutencao.setDataInicio(dataAbertura.plusHours(random.nextInt(24)));
+    private void materializarManutencoes(
+            List<PlanoOs> plano, List<Maquina> maquinas, List<Tecnico> tecnicos, List<Peca> pecas, LocalDate hoje, Random random
+    ) {
+        for (PlanoOs os : plano) {
+            Maquina maquina = maquinas.get(os.indiceMaquina());
+
+            Manutencao manutencao = new Manutencao();
+            manutencao.setMaquina(maquina);
+            manutencao.setProblemaDescricao(os.problema());
+            manutencao.setTipo(os.tipo());
+            manutencao = manutencaoRepository.saveAndFlush(manutencao);
+            definirDataAberturaHistorica(manutencao, os.dataAbertura().atStartOfDay());
+
+            for (TecnicoDia td : os.apontamentos()) {
+                Apontamento apontamento = new Apontamento();
+                apontamento.setManutencao(manutencao);
+                apontamento.setTecnico(tecnicos.get(td.indiceTecnico()));
+                apontamento.setData(td.data());
+                apontamento.setHoras(td.horas());
+                apontamentoRepository.save(apontamento);
+            }
+
+            if (os.terceiro() != null) {
+                TerceiroPlano terceiroPlano = os.terceiro();
+                ServicoTerceiro servicoTerceiro = new ServicoTerceiro();
+                servicoTerceiro.setManutencao(manutencao);
+                servicoTerceiro.setValor(terceiroPlano.valor());
+                servicoTerceiro.setDescricao(terceiroPlano.descricao());
+                servicoTerceiro.setFornecedor(terceiroPlano.fornecedor());
+                servicoTerceiroRepository.save(servicoTerceiro);
+
+                Apontamento apontamentoTerceiro = new Apontamento();
+                apontamentoTerceiro.setManutencao(manutencao);
+                apontamentoTerceiro.setServicoTerceiro(servicoTerceiro);
+                apontamentoTerceiro.setData(terceiroPlano.dataApontamento());
+                apontamentoTerceiro.setHoras(terceiroPlano.horas());
+                apontamentoRepository.save(apontamentoTerceiro);
+            }
+
+            for (ConsumoPeca consumo : os.consumos()) {
+                Peca peca = pecas.get(consumo.indicePeca());
+                movimentacaoEstoqueService.registrarSaida(
+                        peca.getId(), manutencao.getId(), consumo.quantidade(),
+                        "Peca utilizada durante o servico de manutencao"
+                );
+            }
+
+            manutencao.setDescricaoServico(os.descricaoServico());
+            manutencao.setCondicoesSeguranca(os.condicoesSeguranca());
+            manutencao.setMaquinaLiberadaParaUso(os.maquinaLiberadaParaUso());
+            manutencao.setDataInicio(os.dataInicio().atStartOfDay());
+            manutencao.setDataConclusao(os.dataConclusao().atStartOfDay());
+            manutencao.setDataParada(os.dataParada());
+            manutencao.setStatus(StatusManutencao.CONCLUIDA);
             manutencaoRepository.save(manutencao);
         }
     }
 
-    private void gerarSolicitacoesCompraParaEstoqueBaixo(List<Peca> pecas) {
-        List<Peca> pecasAbaixoDoMinimo = pecas.stream()
-                .filter(peca -> peca.getQuantidadeAtual() < peca.getEstoqueMinimo())
-                .toList();
-        for (int i = 0; i < pecasAbaixoDoMinimo.size(); i++) {
-            Peca peca = pecasAbaixoDoMinimo.get(i);
+    // ------------------------------------------------------------------
+    // Estoque: pecas nascem zeradas; saldo entra so por compra recebida ANTES do primeiro consumo
+    // ------------------------------------------------------------------
+
+    private Map<YearMonth, BigDecimal> gerarEstoqueAPartirDoConsumo(
+            List<Peca> pecas,
+            Map<Long, Integer> consumoPorPeca,
+            Map<Long, LocalDate> primeiroUsoPorPeca,
+            LocalDate hoje,
+            Random random
+    ) {
+        Map<YearMonth, BigDecimal> realizadoComprasPorMes = new HashMap<>();
+        LocalDate inicioJanela = hoje.minusMonths(24);
+
+        for (int i = 0; i < pecas.size(); i++) {
+            Peca peca = pecas.get(i);
+            int consumoTotal = consumoPorPeca.getOrDefault(peca.getId(), 0);
+            boolean abaixoDoMinimo = PECAS_ABAIXO_DO_MINIMO.contains(i);
+
+            int quantidadeCompra = abaixoDoMinimo
+                    ? consumoTotal + Math.max(1, peca.getEstoqueMinimo() - 2)
+                    : consumoTotal + Math.max(5, peca.getEstoqueMinimo() * 2);
+
+            LocalDate primeiroUso = primeiroUsoPorPeca.get(peca.getId());
+            LocalDate dataRecebimento = primeiroUso != null
+                    ? primeiroUso.minusDays(10 + random.nextInt(26))
+                    : inicioJanela.plusDays((i * 11) % 700);
+            if (dataRecebimento.isBefore(inicioJanela.minusDays(60))) {
+                dataRecebimento = inicioJanela.minusDays(60);
+            }
+            if (dataRecebimento.isAfter(hoje.minusDays(1))) {
+                dataRecebimento = hoje.minusDays(1);
+            }
+
+            BigDecimal precoUnitario = BigDecimal.valueOf(5 + (i * 7) % 240).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal valorOrcamento = precoUnitario.multiply(BigDecimal.valueOf(quantidadeCompra)).setScale(2, RoundingMode.HALF_UP);
+
             String fornecedor = FORNECEDORES_TERCEIRO.get(i % FORNECEDORES_TERCEIRO.size());
-            int quantidadeNecessaria = (peca.getEstoqueMinimo() - peca.getQuantidadeAtual()) + peca.getEstoqueMinimo();
-            solicitacaoCompraService.criar(peca.getId(), null, quantidadeNecessaria, fornecedor, null);
+            SolicitacaoCompra solicitacao = solicitacaoCompraService.criar(
+                    peca.getId(), null, quantidadeCompra, fornecedor, null
+            );
+            SolicitacaoCompra recebida = solicitacaoCompraService.marcarComoRecebida(solicitacao.getId(), valorOrcamento);
+            definirDataRecebimentoHistorica(recebida, dataRecebimento.atTime(9, 0));
+
+            if (!dataRecebimento.isBefore(inicioJanela)) {
+                realizadoComprasPorMes.merge(YearMonth.from(dataRecebimento), valorOrcamento, BigDecimal::add);
+            }
         }
+        return realizadoComprasPorMes;
     }
 
-    // Random proprio (SEED + 1) para nao consumir a sequencia do Random(SEED) usada nos demais geradores
-    private void gerarComprasRecebidasHistoricas(List<Peca> pecasParaMovimentacao) {
-        Random random = new Random(SEED + 1);
-        LocalDateTime agora = LocalDateTime.now();
-
-        for (int mesesAtras = 0; mesesAtras < 12; mesesAtras++) {
-            Peca peca = pecasParaMovimentacao.get(random.nextInt(pecasParaMovimentacao.size()));
-            int quantidadeNecessaria = peca.getQuantidadeAtual() + 5 + random.nextInt(26);
-            String fornecedor = FORNECEDORES_TERCEIRO.get(mesesAtras % FORNECEDORES_TERCEIRO.size());
-
-            BigDecimal custoBase = peca.getCustoUnitario() == null ? new BigDecimal("50.00") : peca.getCustoUnitario();
-            BigDecimal fator = BigDecimal.valueOf(90 + random.nextInt(21)).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-            BigDecimal valor = custoBase
-                    .multiply(BigDecimal.valueOf(quantidadeNecessaria))
-                    .multiply(fator)
-                    .setScale(2, RoundingMode.HALF_UP);
-
-            YearMonth mesAlvo = YearMonth.from(agora).minusMonths(mesesAtras);
-            int ultimoDiaSorteavel = mesesAtras == 0
-                    ? Math.max(1, agora.getDayOfMonth() - 1)
-                    : mesAlvo.lengthOfMonth();
-            LocalDateTime dataRecebimento = mesAlvo.atDay(1 + random.nextInt(ultimoDiaSorteavel))
-                    .atTime(8 + random.nextInt(10), random.nextInt(60));
-            LocalDateTime limite = agora.minusDays(1);
-            if (dataRecebimento.isAfter(limite)) {
-                dataRecebimento = limite;
+    // Garante que todo mes da janela tenha realizado > 0 (compra recebida de pequeno porte), para que o
+    // utilizado do orcamento caiba na faixa de 60-115% em todos os meses, inclusive o mes corrente.
+    private void preencherMesesSemRealizado(
+            List<Peca> pecas, LocalDate hoje, Map<YearMonth, BigDecimal> realizadoTotalPorMes, Random random
+    ) {
+        YearMonth mesAtual = YearMonth.from(hoje);
+        for (int i = 0; i < 24; i++) {
+            YearMonth mes = mesAtual.minusMonths(i);
+            if (realizadoTotalPorMes.getOrDefault(mes, BigDecimal.ZERO).compareTo(BigDecimal.ZERO) > 0) {
+                continue;
             }
+
+            int indicePeca = 3 + ((i * 7) % 30);
+            while (PECAS_ABAIXO_DO_MINIMO.contains(indicePeca)) {
+                indicePeca = (indicePeca + 1) % pecas.size();
+            }
+            Peca peca = pecaRepository.findById(pecas.get(indicePeca).getId()).orElseThrow();
+
+            int diaDoMes = mes.equals(mesAtual) ? Math.max(1, hoje.getDayOfMonth() - 1) : Math.min(20, mes.lengthOfMonth());
+            LocalDate dataRecebimento = mes.atDay(Math.max(1, diaDoMes));
+
+            // quantidade precisa exceder o saldo atual para nao disparar CompraDesnecessariaException
+            int quantidade = peca.getQuantidadeAtual() + 3 + random.nextInt(5);
+            BigDecimal precoUnitario = new BigDecimal("30.00");
+            BigDecimal valorOrcamento = precoUnitario.multiply(BigDecimal.valueOf(quantidade));
 
             SolicitacaoCompra solicitacao = solicitacaoCompraService.criar(
-                    peca.getId(), null, quantidadeNecessaria, fornecedor, null
+                    peca.getId(), null, quantidade, FORNECEDORES_TERCEIRO.get(i % FORNECEDORES_TERCEIRO.size()), null
             );
-            SolicitacaoCompra recebida = solicitacaoCompraService.marcarComoRecebida(solicitacao.getId(), valor);
-            definirDataRecebimentoHistorica(recebida, dataRecebimento);
+            SolicitacaoCompra recebida = solicitacaoCompraService.marcarComoRecebida(solicitacao.getId(), valorOrcamento);
+            definirDataRecebimentoHistorica(recebida, dataRecebimento.atTime(10, 0));
+
+            realizadoTotalPorMes.merge(mes, valorOrcamento, BigDecimal::add);
         }
     }
 
-    private static final int MARGEM_MINIMA_ESTOQUE_SEED = 4;
-
-    // So usa pecas com folga sobre o estoque minimo, para nao alterar a contagem de pecas abaixo do minimo
-    private Peca sortearPecaComFolga(List<Peca> pecas, Random random) {
-        List<Peca> candidatas = pecas.stream()
-                .filter(peca -> peca.getQuantidadeAtual() - peca.getEstoqueMinimo() >= MARGEM_MINIMA_ESTOQUE_SEED)
-                .toList();
-        return candidatas.get(random.nextInt(candidatas.size()));
+    private void gerarComprasPendentes(List<Peca> pecas, Random random) {
+        // 6 compras "Aguardando orcamento": pecas distintas, quantidade acima do saldo atual.
+        for (int i = 0; i < 6; i++) {
+            Peca peca = pecaRepository.findById(pecas.get(pecas.size() - 1 - i).getId()).orElseThrow();
+            int quantidade = peca.getQuantidadeAtual() + 10 + random.nextInt(20);
+            String fornecedor = FORNECEDORES_TERCEIRO.get(i % FORNECEDORES_TERCEIRO.size());
+            solicitacaoCompraService.criar(peca.getId(), null, quantidade, fornecedor, null);
+        }
     }
 
-    private void gerarManutencoesCanceladas(List<Maquina> maquinas, List<Peca> pecas, Random random) {
-        LocalDateTime agora = LocalDateTime.now();
-        for (int i = 0; i < 2; i++) {
-            Maquina maquina = maquinas.get(random.nextInt(maquinas.size()));
-            String problema = PROBLEMAS_CORRETIVA.get(random.nextInt(PROBLEMAS_CORRETIVA.size()));
-            Manutencao manutencao = criarManutencao(maquina, problema, TipoManutencao.CORRETIVA);
-            definirDataAberturaHistorica(manutencao, agora.minusDays(15 + random.nextInt(30)));
+    // ------------------------------------------------------------------
+    // Backlog (OS abertas) e canceladas
+    // ------------------------------------------------------------------
 
-            int numeroPecas = 1 + random.nextInt(2);
-            for (int j = 0; j < numeroPecas; j++) {
-                Peca peca = sortearPecaComFolga(pecas, random);
+    private void gerarBacklog(List<Maquina> maquinas, LocalDate hoje, Random random) {
+        for (int i = 0; i < 5; i++) {
+            Maquina maquina = maquinas.get(random.nextInt(maquinas.size()));
+            boolean corretiva = random.nextDouble() < 0.6;
+            List<String> problemas = corretiva ? PROBLEMAS_CORRETIVA : PROBLEMAS_PREVENTIVA;
+
+            Manutencao manutencao = new Manutencao();
+            manutencao.setMaquina(maquina);
+            manutencao.setProblemaDescricao(problemas.get(random.nextInt(problemas.size())));
+            manutencao.setTipo(corretiva ? TipoManutencao.CORRETIVA : TipoManutencao.PREVENTIVA);
+            manutencao = manutencaoRepository.saveAndFlush(manutencao);
+
+            LocalDateTime dataAbertura = hoje.minusDays(1 + random.nextInt(20)).atStartOfDay();
+            definirDataAberturaHistorica(manutencao, dataAbertura);
+        }
+    }
+
+    private void gerarCanceladas(List<Maquina> maquinas, List<Peca> pecas, LocalDate hoje, Random random) {
+        List<String> motivos = List.of(
+                "Peca sobressalente indisponivel no fornecedor; servico cancelado e sera reagendado",
+                "Maquina substituida antes do inicio do servico",
+                "Abertura duplicada por engano; cancelada apos verificacao"
+        );
+
+        for (int i = 0; i < 3; i++) {
+            Maquina maquina = maquinas.get(random.nextInt(maquinas.size()));
+            Manutencao manutencao = new Manutencao();
+            manutencao.setMaquina(maquina);
+            manutencao.setProblemaDescricao(PROBLEMAS_CORRETIVA.get(random.nextInt(PROBLEMAS_CORRETIVA.size())));
+            manutencao.setTipo(TipoManutencao.CORRETIVA);
+            manutencao = manutencaoRepository.saveAndFlush(manutencao);
+
+            LocalDateTime dataAbertura = hoje.minusDays(5 + random.nextInt(10)).atStartOfDay();
+            definirDataAberturaHistorica(manutencao, dataAbertura);
+
+            Peca pecaComFolga = pecaRepository.findAll().stream()
+                    .filter(p -> p.getQuantidadeAtual() >= 5)
+                    .skip(i)
+                    .findFirst()
+                    .orElse(null);
+            if (pecaComFolga != null) {
                 movimentacaoEstoqueService.registrarSaida(
-                        peca.getId(), manutencao.getId(), 1 + random.nextInt(3), "Peca separada antes do cancelamento da manutencao"
+                        pecaComFolga.getId(), manutencao.getId(), 1, "Peca separada antes do cancelamento da manutencao"
                 );
             }
-            manutencaoService.cancelar(manutencao.getId());
+
+            manutencaoService.cancelar(manutencao.getId(), motivos.get(i));
         }
     }
 
-    // Duas saidas da mesma peca e uma devolucao maior que a ultima: a devolucao cruza dois lotes (LIFO)
-    private void gerarDevolucaoParcial(List<Peca> pecas, Random random) {
-        Manutencao emAndamento = manutencaoRepository.findByStatus(StatusManutencao.EM_ANDAMENTO).stream()
-                .min(java.util.Comparator.comparing(Manutencao::getId))
-                .orElseThrow();
-        Peca peca = sortearPecaComFolga(pecas, random);
-        movimentacaoEstoqueService.registrarSaida(peca.getId(), emAndamento.getId(), 2, "Peca utilizada durante o servico de manutencao");
-        movimentacaoEstoqueService.registrarSaida(peca.getId(), emAndamento.getId(), 2, "Peca utilizada durante o servico de manutencao");
-        movimentacaoEstoqueService.registrarDevolucao(peca.getId(), emAndamento.getId(), 3, "Peca devolvida ao estoque sem uso");
-    }
+    // ------------------------------------------------------------------
+    // Orcamento mensal: planejado calibrado ao realizado (compras recebidas + servicos de terceiros)
+    // ------------------------------------------------------------------
 
-    // valorFinal em ~40% dos terceiros (fator 0,90 a 1,10) e ~25% no modo horas x valorHora
-    private void ajustarValoresServicosTerceiros(Random random) {
-        List<ServicoTerceiro> servicos = servicoTerceiroRepository.findAll().stream()
-                .sorted(java.util.Comparator.comparing(ServicoTerceiro::getId))
-                .toList();
-        for (ServicoTerceiro servico : servicos) {
-            boolean modoHoras = random.nextDouble() < 0.25;
-            BigDecimal horas = BigDecimal.valueOf(2 + random.nextInt(15));
-            BigDecimal valorHora = BigDecimal.valueOf(60 + random.nextInt(91));
-            boolean comValorFinal = random.nextDouble() < 0.40;
-            BigDecimal fator = BigDecimal.valueOf(90 + random.nextInt(21)).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+    private void gerarOrcamentosMensais(LocalDate hoje, Map<YearMonth, BigDecimal> realizadoTotalPorMes, Random random) {
+        YearMonth mesAtual = YearMonth.from(hoje);
+        BigDecimal mediaRealizado = realizadoTotalPorMes.values().stream()
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .divide(BigDecimal.valueOf(Math.max(1, realizadoTotalPorMes.size())), 2, RoundingMode.HALF_UP);
+        if (mediaRealizado.compareTo(BigDecimal.ZERO) == 0) {
+            mediaRealizado = new BigDecimal("50000.00");
+        }
 
-            if (modoHoras) {
-                servico.setHorasTrabalhadas(horas);
-                servico.setValorHora(valorHora);
-                servico.setValorApurado(horas.multiply(valorHora).setScale(2, RoundingMode.HALF_UP));
+        int mesesEstourados = 0;
+        for (int i = 0; i < 24; i++) {
+            YearMonth mes = mesAtual.minusMonths(i);
+            BigDecimal realizado = realizadoTotalPorMes.getOrDefault(mes, BigDecimal.ZERO);
+
+            BigDecimal utilizacaoAlvo;
+            if (mes.equals(mesAtual)) {
+                utilizacaoAlvo = new BigDecimal("0.50");
+            } else if (mesesEstourados < 2 && random.nextDouble() < 0.15) {
+                utilizacaoAlvo = BigDecimal.valueOf(1.00 + random.nextDouble() * 0.15).setScale(2, RoundingMode.HALF_UP);
+                mesesEstourados++;
+            } else {
+                // Intervalo estritamente abaixo de 100% para nao gerar meses estourados "por acidente"
+                // alem dos 1-2 controlados explicitamente acima.
+                utilizacaoAlvo = BigDecimal.valueOf(0.65 + random.nextDouble() * 0.33).setScale(2, RoundingMode.HALF_UP);
             }
-            if (comValorFinal) {
-                servico.setValorFinal(servico.getValorApurado().multiply(fator).setScale(2, RoundingMode.HALF_UP));
-                servico.setObservacao("Valor final negociado com o fornecedor");
-            }
-            servicoTerceiroRepository.save(servico);
+
+            BigDecimal baseParaPlanejado = realizado.compareTo(BigDecimal.ZERO) > 0 ? realizado : mediaRealizado;
+            BigDecimal valorPlanejado = baseParaPlanejado.divide(utilizacaoAlvo, 2, RoundingMode.HALF_UP);
+
+            OrcamentoMensal orcamento = new OrcamentoMensal();
+            orcamento.setMes(mes.getMonthValue());
+            orcamento.setAno(mes.getYear());
+            orcamento.setValorPlanejado(valorPlanejado);
+            orcamentoMensalRepository.save(orcamento);
         }
     }
 
-    // marcarComoRecebida grava dataRecebimento = now() e a entrada gerada usa dataHora updatable=false: UPDATE nativo
+    // ------------------------------------------------------------------
+    // Helpers de data retroativa (colunas updatable=false)
+    // ------------------------------------------------------------------
+
+    private void definirDataAberturaHistorica(Manutencao manutencao, LocalDateTime dataAbertura) {
+        entityManager.createNativeQuery("UPDATE manutencao SET data_abertura = :dataAbertura WHERE id = :id")
+                .setParameter("dataAbertura", dataAbertura)
+                .setParameter("id", manutencao.getId())
+                .executeUpdate();
+        manutencao.setDataAbertura(dataAbertura);
+    }
+
     private void definirDataRecebimentoHistorica(SolicitacaoCompra solicitacao, LocalDateTime dataRecebimento) {
         entityManager.flush();
         entityManager.createNativeQuery("UPDATE solicitacao_compra SET data_recebimento = :data WHERE id = :id")
@@ -626,109 +872,5 @@ public class AdminController {
                 .setParameter("data", dataRecebimento)
                 .setParameter("observacao", "Entrada referente à solicitação de compra #" + solicitacao.getId())
                 .executeUpdate();
-    }
-
-    // ------------------------------------------------------------------
-    // Helpers de criacao (padrao: montar entidade -> salvar -> devolver entidade original)
-    // ------------------------------------------------------------------
-
-    private Setor criarSetor(String nome) {
-        Setor setor = new Setor();
-        setor.setNome(nome);
-        setor.setAtivo(true);
-        return setorRepository.save(setor);
-    }
-
-    private Maquina criarMaquina(String codigo, String descricao, Setor setor, StatusMaquina status) {
-        Maquina maquina = new Maquina();
-        maquina.setCodigo(codigo);
-        maquina.setDescricao(descricao);
-        maquina.setSetor(setor);
-        maquina.setStatus(status);
-        return maquinaRepository.save(maquina);
-    }
-
-    private Peca criarPeca(
-            String codigo,
-            String nome,
-            String categoria,
-            UnidadeMedida unidadeMedida,
-            String localizacaoFisica,
-            int quantidadeAtual,
-            int estoqueMinimo,
-            String custoUnitario
-    ) {
-        Peca peca = new Peca();
-        peca.setCodigo(codigo);
-        peca.setNome(nome);
-        peca.setCategoria(categoria);
-        peca.setUnidadeMedida(unidadeMedida);
-        peca.setLocalizacaoFisica(localizacaoFisica);
-        peca.setQuantidadeAtual(quantidadeAtual);
-        peca.setEstoqueMinimo(estoqueMinimo);
-        peca.setCustoUnitario(new BigDecimal(custoUnitario));
-        return pecaRepository.save(peca);
-    }
-
-    private Tecnico criarTecnico(String nome, String salarioMensal, String cargaHorariaDiaria) {
-        Tecnico tecnico = new Tecnico();
-        tecnico.setNome(nome);
-        tecnico.setSalarioMensal(new BigDecimal(salarioMensal));
-        tecnico.setCargaHorariaDiaria(new BigDecimal(cargaHorariaDiaria));
-        tecnico.setAtivo(true);
-        return tecnicoRepository.save(tecnico);
-    }
-
-    private Manutencao criarManutencao(
-            Maquina maquina, String problemaDescricao, TipoManutencao tipo
-    ) {
-        Manutencao manutencao = new Manutencao();
-        manutencao.setMaquina(maquina);
-        manutencao.setProblemaDescricao(problemaDescricao);
-        manutencao.setTipo(tipo);
-        return manutencaoRepository.saveAndFlush(manutencao);
-    }
-
-    // dataAbertura e updatable=false (fixada no @PrePersist), entao precisa de UPDATE nativo para ser retroagida
-    private void definirDataAberturaHistorica(Manutencao manutencao, LocalDateTime dataAbertura) {
-        entityManager.createNativeQuery("UPDATE manutencao SET data_abertura = :dataAbertura WHERE id = :id")
-                .setParameter("dataAbertura", dataAbertura)
-                .setParameter("id", manutencao.getId())
-                .executeUpdate();
-        manutencao.setDataAbertura(dataAbertura);
-    }
-
-    private void vincularTecnico(Manutencao manutencao, Tecnico tecnico, Random random) {
-        ManutencaoTecnico manutencaoTecnico = new ManutencaoTecnico();
-        manutencaoTecnico.setManutencao(manutencao);
-        manutencaoTecnico.setTecnico(tecnico);
-        manutencaoTecnico.setHorasTrabalhadas(BigDecimal.valueOf(1 + random.nextInt(8)));
-        manutencaoTecnicoRepository.save(manutencaoTecnico);
-    }
-
-    private void vincularServicoTerceiro(Manutencao manutencao, Random random) {
-        ServicoTerceiro servicoTerceiro = new ServicoTerceiro();
-        servicoTerceiro.setManutencao(manutencao);
-        servicoTerceiro.setValorApurado(BigDecimal.valueOf(150 + random.nextInt(651)));
-        servicoTerceiro.setDescricao(DESCRICOES_TERCEIRO.get(random.nextInt(DESCRICOES_TERCEIRO.size())));
-        servicoTerceiro.setFornecedor(FORNECEDORES_TERCEIRO.get(random.nextInt(FORNECEDORES_TERCEIRO.size())));
-        servicoTerceiroRepository.save(servicoTerceiro);
-    }
-
-    private void concluirManutencao(
-            Manutencao manutencao,
-            String descricaoServico,
-            String condicoesSeguranca,
-            boolean maquinaLiberadaParaUso,
-            LocalDateTime dataInicio,
-            LocalDateTime dataConclusao
-    ) {
-        manutencao.setDescricaoServico(descricaoServico);
-        manutencao.setCondicoesSeguranca(condicoesSeguranca);
-        manutencao.setMaquinaLiberadaParaUso(maquinaLiberadaParaUso);
-        manutencao.setDataInicio(dataInicio);
-        manutencao.setStatus(StatusManutencao.CONCLUIDA);
-        manutencao.setDataConclusao(dataConclusao);
-        manutencaoRepository.save(manutencao);
     }
 }

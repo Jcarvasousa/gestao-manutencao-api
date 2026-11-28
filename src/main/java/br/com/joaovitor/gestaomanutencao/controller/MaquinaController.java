@@ -10,6 +10,7 @@ import br.com.joaovitor.gestaomanutencao.model.Setor;
 import br.com.joaovitor.gestaomanutencao.model.StatusMaquina;
 import br.com.joaovitor.gestaomanutencao.repository.MaquinaRepository;
 import br.com.joaovitor.gestaomanutencao.repository.SetorRepository;
+import br.com.joaovitor.gestaomanutencao.service.MaquinaService;
 import br.com.joaovitor.gestaomanutencao.specification.MaquinaSpecification;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
@@ -35,10 +36,16 @@ public class MaquinaController {
 
     private final MaquinaRepository maquinaRepository;
     private final SetorRepository setorRepository;
+    private final MaquinaService maquinaService;
 
-    public MaquinaController(MaquinaRepository maquinaRepository, SetorRepository setorRepository) {
+    public MaquinaController(
+            MaquinaRepository maquinaRepository,
+            SetorRepository setorRepository,
+            MaquinaService maquinaService
+    ) {
         this.maquinaRepository = maquinaRepository;
         this.setorRepository = setorRepository;
+        this.maquinaService = maquinaService;
     }
 
     @PostMapping
@@ -119,14 +126,7 @@ public class MaquinaController {
             @PathVariable Long id,
             @Valid @RequestBody MaquinaStatusRequestDTO requestDTO
     ) {
-        Maquina maquina = maquinaRepository.findById(id)
-                .orElseThrow(() -> new RecursoNaoEncontradoException(
-                        "Máquina com ID " + id + " não encontrada."
-                ));
-
-        maquina.setStatus(requestDTO.status());
-
-        maquinaRepository.save(maquina);
+        Maquina maquina = maquinaService.atualizarStatus(id, requestDTO.status(), requestDTO.motivo());
         return ResponseEntity.ok(MaquinaResponseDTO.fromEntity(maquina));
     }
 

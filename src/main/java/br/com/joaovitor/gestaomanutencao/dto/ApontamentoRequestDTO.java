@@ -4,12 +4,15 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
-public record ManutencaoTecnicoRequestDTO(
-        @NotNull
+public record ApontamentoRequestDTO(
         Long tecnicoId,
+        Long servicoTerceiroId,
+        @NotNull
+        LocalDate data,
         @NotNull
         @Positive
-        BigDecimal horasTrabalhadas
+        BigDecimal horas
 ) {
 }

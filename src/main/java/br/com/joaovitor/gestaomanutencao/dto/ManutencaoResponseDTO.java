@@ -4,7 +4,7 @@ import br.com.joaovitor.gestaomanutencao.model.Manutencao;
 import br.com.joaovitor.gestaomanutencao.model.StatusManutencao;
 import br.com.joaovitor.gestaomanutencao.model.TipoManutencao;
 
-import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 public record ManutencaoResponseDTO(
@@ -19,7 +19,9 @@ public record ManutencaoResponseDTO(
         String condicoesSeguranca,
         LocalDateTime dataAbertura,
         LocalDateTime dataInicio,
-        LocalDateTime dataConclusao
+        LocalDateTime dataConclusao,
+        LocalDate dataParada,
+        String motivoCancelamento
 ) {
     public static ManutencaoResponseDTO fromEntity(Manutencao entity) {
         return new ManutencaoResponseDTO(
@@ -34,7 +36,9 @@ public record ManutencaoResponseDTO(
                 entity.getCondicoesSeguranca(),
                 entity.getDataAbertura(),
                 entity.getDataInicio(),
-                entity.getDataConclusao()
+                entity.getDataConclusao(),
+                entity.getDataParada(),
+                entity.getMotivoCancelamento()
         );
     }
 }

@@ -4,5 +4,6 @@ public enum TipoMovimentacao {
     ENTRADA,
     SAIDA,
     AJUSTE,
-    DEVOLUCAO
+    DEVOLUCAO,
+    SALDO_INICIAL
 }

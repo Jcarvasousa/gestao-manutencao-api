@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotNull;
 
 public record MaquinaStatusRequestDTO(
         @NotNull
-        StatusMaquina status
+        StatusMaquina status,
+        String motivo
 ) {
 }

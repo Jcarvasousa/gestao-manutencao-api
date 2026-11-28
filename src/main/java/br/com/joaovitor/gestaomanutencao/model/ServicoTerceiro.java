@@ -33,13 +33,7 @@ public class ServicoTerceiro {
     private Manutencao manutencao;
 
     @Column(name = "valor", nullable = false)
-    private BigDecimal valorApurado;
-
-    private BigDecimal horasTrabalhadas;
-
-    private BigDecimal valorHora;
-
-    private BigDecimal valorFinal;
+    private BigDecimal valor;
 
     @Column(nullable = false)
     private String descricao;

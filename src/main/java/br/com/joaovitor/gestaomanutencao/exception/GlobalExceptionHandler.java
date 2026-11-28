@@ -149,18 +149,6 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(status).body(body);
     }
 
-    @ExceptionHandler(ServicoTerceiroValorInvalidoException.class)
-    public ResponseEntity<ErroResponseDTO> handleServicoTerceiroValorInvalidoException(ServicoTerceiroValorInvalidoException exception) {
-        HttpStatus status = HttpStatus.BAD_REQUEST;
-        ErroResponseDTO body = new ErroResponseDTO(
-                LocalDateTime.now(),
-                status.value(),
-                exception.getClass().getSimpleName(),
-                exception.getMessage()
-        );
-        return ResponseEntity.status(status).body(body);
-    }
-
     @ExceptionHandler(OrcamentoJaExisteException.class)
     public ResponseEntity<ErroResponseDTO> handleOrcamentoJaExisteException(OrcamentoJaExisteException exception) {
         HttpStatus status = HttpStatus.CONFLICT;
@@ -197,8 +185,44 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(status).body(body);
     }
 
-    @ExceptionHandler(AjusteEstoqueInvalidoException.class)
-    public ResponseEntity<ErroResponseDTO> handleAjusteEstoqueInvalidoException(AjusteEstoqueInvalidoException exception) {
+    @ExceptionHandler(RelatorioParametrosInvalidosException.class)
+    public ResponseEntity<ErroResponseDTO> handleRelatorioParametrosInvalidosException(RelatorioParametrosInvalidosException exception) {
+        HttpStatus status = HttpStatus.BAD_REQUEST;
+        ErroResponseDTO body = new ErroResponseDTO(
+                LocalDateTime.now(),
+                status.value(),
+                exception.getClass().getSimpleName(),
+                exception.getMessage()
+        );
+        return ResponseEntity.status(status).body(body);
+    }
+
+    @ExceptionHandler(JustificativaObrigatoriaException.class)
+    public ResponseEntity<ErroResponseDTO> handleJustificativaObrigatoriaException(JustificativaObrigatoriaException exception) {
+        HttpStatus status = HttpStatus.BAD_REQUEST;
+        ErroResponseDTO body = new ErroResponseDTO(
+                LocalDateTime.now(),
+                status.value(),
+                exception.getClass().getSimpleName(),
+                exception.getMessage()
+        );
+        return ResponseEntity.status(status).body(body);
+    }
+
+    @ExceptionHandler(ManutencaoDatasInvalidasException.class)
+    public ResponseEntity<ErroResponseDTO> handleManutencaoDatasInvalidasException(ManutencaoDatasInvalidasException exception) {
+        HttpStatus status = HttpStatus.BAD_REQUEST;
+        ErroResponseDTO body = new ErroResponseDTO(
+                LocalDateTime.now(),
+                status.value(),
+                exception.getClass().getSimpleName(),
+                exception.getMessage()
+        );
+        return ResponseEntity.status(status).body(body);
+    }
+
+    @ExceptionHandler(ImplantacaoEncerradaException.class)
+    public ResponseEntity<ErroResponseDTO> handleImplantacaoEncerradaException(ImplantacaoEncerradaException exception) {
         HttpStatus status = HttpStatus.CONFLICT;
         ErroResponseDTO body = new ErroResponseDTO(
                 LocalDateTime.now(),
@@ -209,8 +233,8 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(status).body(body);
     }
 
-    @ExceptionHandler(RelatorioParametrosInvalidosException.class)
-    public ResponseEntity<ErroResponseDTO> handleRelatorioParametrosInvalidosException(RelatorioParametrosInvalidosException exception) {
+    @ExceptionHandler(ApontamentoInvalidoException.class)
+    public ResponseEntity<ErroResponseDTO> handleApontamentoInvalidoException(ApontamentoInvalidoException exception) {
         HttpStatus status = HttpStatus.BAD_REQUEST;
         ErroResponseDTO body = new ErroResponseDTO(
                 LocalDateTime.now(),

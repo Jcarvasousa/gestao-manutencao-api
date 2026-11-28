@@ -42,19 +42,7 @@ public interface ManutencaoRepository extends JpaRepository<Manutencao, Long>, J
     @Query("""
             SELECT COUNT(m)
             FROM Manutencao m
-            WHERE m.status NOT IN (
-                br.com.joaovitor.gestaomanutencao.model.StatusManutencao.CONCLUIDA,
-                br.com.joaovitor.gestaomanutencao.model.StatusManutencao.CANCELADA
-            )
+            WHERE m.status = br.com.joaovitor.gestaomanutencao.model.StatusManutencao.ABERTA
             """)
     Long contarBacklog();
-
-    @Query(value = """
-            SELECT AVG(EXTRACT(EPOCH FROM (data_conclusao - data_inicio)) / 3600)
-            FROM manutencao
-            WHERE tipo = 'CORRETIVA'
-              AND status = 'CONCLUIDA'
-              AND data_inicio IS NOT NULL
-            """, nativeQuery = true)
-    Double calcularMttrHoras();
 }

@@ -2,46 +2,35 @@ package br.com.joaovitor.gestaomanutencao.service;
 
 import br.com.joaovitor.gestaomanutencao.exception.ManutencaoNaoEstaAbertaException;
 import br.com.joaovitor.gestaomanutencao.exception.RecursoNaoEncontradoException;
-import br.com.joaovitor.gestaomanutencao.exception.ServicoTerceiroValorInvalidoException;
 import br.com.joaovitor.gestaomanutencao.model.Manutencao;
 import br.com.joaovitor.gestaomanutencao.model.ServicoTerceiro;
-import br.com.joaovitor.gestaomanutencao.model.StatusManutencao;
+import br.com.joaovitor.gestaomanutencao.repository.ApontamentoRepository;
 import br.com.joaovitor.gestaomanutencao.repository.ManutencaoRepository;
 import br.com.joaovitor.gestaomanutencao.repository.ServicoTerceiroRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 
 @Service
 public class ServicoTerceiroService {
 
     private final ServicoTerceiroRepository servicoTerceiroRepository;
     private final ManutencaoRepository manutencaoRepository;
+    private final ApontamentoRepository apontamentoRepository;
 
     public ServicoTerceiroService(
             ServicoTerceiroRepository servicoTerceiroRepository,
-            ManutencaoRepository manutencaoRepository
+            ManutencaoRepository manutencaoRepository,
+            ApontamentoRepository apontamentoRepository
     ) {
         this.servicoTerceiroRepository = servicoTerceiroRepository;
         this.manutencaoRepository = manutencaoRepository;
+        this.apontamentoRepository = apontamentoRepository;
     }
 
     @Transactional
-    public ServicoTerceiro criar(
-            Long manutencaoId,
-            BigDecimal valorApurado,
-            BigDecimal horasTrabalhadas,
-            BigDecimal valorHora,
-            String descricao,
-            String fornecedor
-    ) {
-        // horas e valor/hora sao persistidos com 2 casas; normalizar antes evita valorApurado inconsistente com o gravado
-        BigDecimal horas = escalaDois(horasTrabalhadas);
-        BigDecimal valorPorHora = escalaDois(valorHora);
-        BigDecimal valorCalculado = calcularValorApurado(valorApurado, horas, valorPorHora);
-
+    public ServicoTerceiro criar(Long manutencaoId, BigDecimal valor, String descricao, String fornecedor) {
         Manutencao manutencao = manutencaoRepository.buscarPorIdComTrava(manutencaoId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException(
                         "Manutenção com ID " + manutencaoId + " não encontrada."
@@ -55,9 +44,7 @@ public class ServicoTerceiroService {
 
         ServicoTerceiro servicoTerceiro = new ServicoTerceiro();
         servicoTerceiro.setManutencao(manutencao);
-        servicoTerceiro.setValorApurado(valorCalculado);
-        servicoTerceiro.setHorasTrabalhadas(horas);
-        servicoTerceiro.setValorHora(valorPorHora);
+        servicoTerceiro.setValor(valor);
         servicoTerceiro.setDescricao(descricao);
         servicoTerceiro.setFornecedor(fornecedor);
 
@@ -66,16 +53,25 @@ public class ServicoTerceiroService {
     }
 
     @Transactional
-    public ServicoTerceiro atualizar(Long id, BigDecimal valorFinal, String observacao) {
+    public ServicoTerceiro atualizar(Long id, BigDecimal valor, String descricao, String fornecedor, String observacao) {
         ServicoTerceiro servicoTerceiro = buscarOuFalhar(id);
 
-        if (servicoTerceiro.getManutencao().getStatus() == StatusManutencao.CANCELADA) {
+        if (servicoTerceiro.getManutencao().estaFinalizada()) {
             throw new ManutencaoNaoEstaAbertaException(
-                    "Não é possível alterar serviço de terceiro de manutenção CANCELADA."
+                    "Não é possível alterar serviço de terceiro de manutenção com status: "
+                            + servicoTerceiro.getManutencao().getStatus()
             );
         }
 
-        servicoTerceiro.setValorFinal(valorFinal);
+        if (valor != null) {
+            servicoTerceiro.setValor(valor);
+        }
+        if (descricao != null) {
+            servicoTerceiro.setDescricao(descricao);
+        }
+        if (fornecedor != null) {
+            servicoTerceiro.setFornecedor(fornecedor);
+        }
         servicoTerceiro.setObservacao(observacao);
 
         servicoTerceiroRepository.save(servicoTerceiro);
@@ -93,6 +89,7 @@ public class ServicoTerceiroService {
             );
         }
 
+        apontamentoRepository.deleteByServicoTerceiroId(id);
         servicoTerceiroRepository.delete(servicoTerceiro);
     }
 
@@ -101,34 +98,5 @@ public class ServicoTerceiroService {
                 .orElseThrow(() -> new RecursoNaoEncontradoException(
                         "Serviço de terceiro com ID " + id + " não encontrado."
                 ));
-    }
-
-    private BigDecimal escalaDois(BigDecimal valor) {
-        return valor == null ? null : valor.setScale(2, RoundingMode.HALF_UP);
-    }
-
-    private BigDecimal calcularValorApurado(BigDecimal valorApurado, BigDecimal horasTrabalhadas, BigDecimal valorHora) {
-        boolean temHoras = horasTrabalhadas != null;
-        boolean temValorHora = valorHora != null;
-
-        if (temHoras != temValorHora) {
-            throw new ServicoTerceiroValorInvalidoException(
-                    "Informe horasTrabalhadas e valorHora juntos, ou nenhum dos dois."
-            );
-        }
-        if (temHoras && valorApurado != null) {
-            throw new ServicoTerceiroValorInvalidoException(
-                    "Informe o valorApurado diretamente ou horasTrabalhadas com valorHora, não os dois modos juntos."
-            );
-        }
-        if (temHoras) {
-            return horasTrabalhadas.multiply(valorHora).setScale(2, RoundingMode.HALF_UP);
-        }
-        if (valorApurado == null) {
-            throw new ServicoTerceiroValorInvalidoException(
-                    "Informe o valorApurado ou horasTrabalhadas com valorHora."
-            );
-        }
-        return valorApurado;
     }
 }

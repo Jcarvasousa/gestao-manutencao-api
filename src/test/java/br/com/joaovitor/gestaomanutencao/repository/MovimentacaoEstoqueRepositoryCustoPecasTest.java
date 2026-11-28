@@ -76,7 +76,7 @@ class MovimentacaoEstoqueRepositoryCustoPecasTest {
 
     @Test
     void manutencaoAbertaOuEmAndamentoNaoContribuiParaCustoAteConcluir() {
-        Manutencao manutencao = criarManutencao(StatusManutencao.EM_ANDAMENTO, null);
+        Manutencao manutencao = criarManutencao(StatusManutencao.ABERTA, null);
         Peca peca = criarPeca();
 
         registrarMovimentacao(peca, manutencao, TipoMovimentacao.SAIDA, 4, new BigDecimal("15.00"));
