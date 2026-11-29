@@ -24,6 +24,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
@@ -42,6 +43,8 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class ManutencaoServiceTest {
+
+    private static final ZoneId FUSO = ZoneId.of("America/Sao_Paulo");
 
     @Mock
     private ManutencaoRepository manutencaoRepository;
@@ -125,7 +128,7 @@ class ManutencaoServiceTest {
         when(manutencaoRepository.buscarPorIdComTrava(1L)).thenReturn(Optional.of(manutencao(StatusManutencao.CONCLUIDA)));
 
         assertThrows(ManutencaoNaoEstaAbertaException.class, () -> service.concluir(
-                1L, "desc", true, "seguranca", LocalDate.now(), LocalDate.now(), null
+                1L, "desc", true, "seguranca", LocalDate.now(FUSO), LocalDate.now(FUSO), null
         ));
     }
 
@@ -135,13 +138,13 @@ class ManutencaoServiceTest {
         when(manutencaoRepository.buscarPorIdComTrava(1L)).thenReturn(Optional.of(manutencao));
 
         assertThrows(ManutencaoDadosConclusaoIncompletosException.class, () -> service.concluir(
-                1L, null, true, "seguranca", LocalDate.now(), LocalDate.now(), LocalDate.now()
+                1L, null, true, "seguranca", LocalDate.now(FUSO), LocalDate.now(FUSO), LocalDate.now(FUSO)
         ));
         assertThrows(ManutencaoDadosConclusaoIncompletosException.class, () -> service.concluir(
-                1L, "desc", null, "seguranca", LocalDate.now(), LocalDate.now(), LocalDate.now()
+                1L, "desc", null, "seguranca", LocalDate.now(FUSO), LocalDate.now(FUSO), LocalDate.now(FUSO)
         ));
         assertThrows(ManutencaoDadosConclusaoIncompletosException.class, () -> service.concluir(
-                1L, "desc", true, " ", LocalDate.now(), LocalDate.now(), LocalDate.now()
+                1L, "desc", true, " ", LocalDate.now(FUSO), LocalDate.now(FUSO), LocalDate.now(FUSO)
         ));
     }
 
@@ -151,7 +154,7 @@ class ManutencaoServiceTest {
         when(manutencaoRepository.buscarPorIdComTrava(1L)).thenReturn(Optional.of(manutencao));
 
         assertThrows(ManutencaoDatasInvalidasException.class, () -> service.concluir(
-                1L, "desc", true, "seguranca", LocalDate.now(), LocalDate.now(), null
+                1L, "desc", true, "seguranca", LocalDate.now(FUSO), LocalDate.now(FUSO), null
         ));
     }
 
@@ -159,7 +162,7 @@ class ManutencaoServiceTest {
     void concluirDeveLancarExcecaoQuandoDataParadaPosteriorADataInicio() {
         Manutencao manutencao = manutencaoCorretiva();
         when(manutencaoRepository.buscarPorIdComTrava(1L)).thenReturn(Optional.of(manutencao));
-        LocalDate hoje = LocalDate.now();
+        LocalDate hoje = LocalDate.now(FUSO);
 
         assertThrows(ManutencaoDatasInvalidasException.class, () -> service.concluir(
                 1L, "desc", true, "seguranca", hoje.minusDays(2), hoje, hoje.minusDays(1)
@@ -170,7 +173,7 @@ class ManutencaoServiceTest {
     void concluirDeveLancarExcecaoQuandoDataInicioPosteriorADataConclusao() {
         Manutencao manutencao = manutencaoCorretiva();
         when(manutencaoRepository.buscarPorIdComTrava(1L)).thenReturn(Optional.of(manutencao));
-        LocalDate hoje = LocalDate.now();
+        LocalDate hoje = LocalDate.now(FUSO);
 
         assertThrows(ManutencaoDatasInvalidasException.class, () -> service.concluir(
                 1L, "desc", true, "seguranca", hoje, hoje.minusDays(1), hoje.minusDays(3)
@@ -181,7 +184,7 @@ class ManutencaoServiceTest {
     void concluirDeveLancarExcecaoQuandoDataForFutura() {
         Manutencao manutencao = manutencaoCorretiva();
         when(manutencaoRepository.buscarPorIdComTrava(1L)).thenReturn(Optional.of(manutencao));
-        LocalDate amanha = LocalDate.now().plusDays(1);
+        LocalDate amanha = LocalDate.now(FUSO).plusDays(1);
 
         assertThrows(ManutencaoDatasInvalidasException.class, () -> service.concluir(
                 1L, "desc", true, "seguranca", amanha, amanha, amanha
@@ -194,7 +197,7 @@ class ManutencaoServiceTest {
         when(manutencaoRepository.buscarPorIdComTrava(1L)).thenReturn(Optional.of(manutencao));
         when(apontamentoRepository.existsByManutencaoId(1L)).thenReturn(false);
         when(servicoTerceiroRepository.existsByManutencaoId(1L)).thenReturn(false);
-        LocalDate hoje = LocalDate.now();
+        LocalDate hoje = LocalDate.now(FUSO);
 
         assertThrows(ManutencaoSemResponsavelException.class, () -> service.concluir(
                 1L, "desc", true, "seguranca", hoje.minusDays(2), hoje, hoje.minusDays(3)
@@ -207,7 +210,7 @@ class ManutencaoServiceTest {
         when(manutencaoRepository.buscarPorIdComTrava(1L)).thenReturn(Optional.of(manutencao));
         when(apontamentoRepository.existsByManutencaoId(1L)).thenReturn(true);
         lenient().when(servicoTerceiroRepository.existsByManutencaoId(1L)).thenReturn(false);
-        LocalDate hoje = LocalDate.now();
+        LocalDate hoje = LocalDate.now(FUSO);
         LocalDate dataInicio = hoje.minusDays(2);
 
         Apontamento apontamentoForaDoIntervalo = new Apontamento();
@@ -226,7 +229,7 @@ class ManutencaoServiceTest {
         when(manutencaoRepository.buscarPorIdComTrava(1L)).thenReturn(Optional.of(manutencao));
         when(apontamentoRepository.existsByManutencaoId(1L)).thenReturn(true);
         when(apontamentoRepository.findByManutencaoId(1L)).thenReturn(List.of());
-        LocalDate hoje = LocalDate.now();
+        LocalDate hoje = LocalDate.now(FUSO);
         LocalDate dataParada = hoje.minusDays(5);
         LocalDate dataInicio = hoje.minusDays(3);
 
