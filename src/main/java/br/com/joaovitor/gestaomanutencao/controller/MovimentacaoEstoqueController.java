@@ -10,6 +10,8 @@ import br.com.joaovitor.gestaomanutencao.specification.MovimentacaoEstoqueSpecif
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -31,7 +33,7 @@ public class MovimentacaoEstoqueController {
 
     @GetMapping
     public ResponseEntity<Page<MovimentacaoEstoqueResponseDTO>> listarTodas(
-            Pageable pageable,
+            @PageableDefault(size = 20, sort = {"dataHora", "id"}, direction = Sort.Direction.DESC) Pageable pageable,
             @RequestParam(required = false) TipoMovimentacao tipo,
             @RequestParam(required = false) Long pecaId,
             @RequestParam(required = false) Long manutencaoId

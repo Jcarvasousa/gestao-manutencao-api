@@ -15,6 +15,7 @@ import br.com.joaovitor.gestaomanutencao.specification.MaquinaSpecification;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -63,7 +64,7 @@ public class MaquinaController {
 
     @GetMapping
     public ResponseEntity<Page<MaquinaResponseDTO>> listarTodas(
-            Pageable pageable,
+            @PageableDefault(size = 20, sort = "codigo") Pageable pageable,
             @RequestParam(required = false) StatusMaquina status,
             @RequestParam(required = false) String setor,
             @RequestParam(required = false) String codigo,

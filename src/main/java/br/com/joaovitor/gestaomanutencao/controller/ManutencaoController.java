@@ -75,7 +75,7 @@ public class ManutencaoController {
     ) {
         var specification = org.springframework.data.jpa.domain.Specification.where(
                 ManutencaoSpecification.comStatus(null)
-        );
+        ).and(ManutencaoSpecification.ordenacaoPadrao());
         if (status != null) {
             specification = specification.and(ManutencaoSpecification.comStatus(status));
         }
