@@ -1,8 +1,5 @@
 package br.com.joaovitor.gestaomanutencao.controller;
 
-import br.com.joaovitor.gestaomanutencao.dto.MovimentacaoAjusteRequestDTO;
-import br.com.joaovitor.gestaomanutencao.dto.MovimentacaoDevolucaoRequestDTO;
-import br.com.joaovitor.gestaomanutencao.dto.MovimentacaoEntradaRequestDTO;
 import br.com.joaovitor.gestaomanutencao.dto.MovimentacaoEstoqueResponseDTO;
 import br.com.joaovitor.gestaomanutencao.dto.MovimentacaoSaidaRequestDTO;
 import br.com.joaovitor.gestaomanutencao.model.MovimentacaoEstoque;
@@ -13,11 +10,11 @@ import br.com.joaovitor.gestaomanutencao.specification.MovimentacaoEstoqueSpecif
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/movimentacoes-estoque")
@@ -36,7 +33,7 @@ public class MovimentacaoEstoqueController {
 
     @GetMapping
     public ResponseEntity<Page<MovimentacaoEstoqueResponseDTO>> listarTodas(
-            Pageable pageable,
+            @PageableDefault(size = 20, sort = {"dataHora", "id"}, direction = Sort.Direction.DESC) Pageable pageable,
             @RequestParam(required = false) TipoMovimentacao tipo,
             @RequestParam(required = false) Long pecaId,
             @RequestParam(required = false) Long manutencaoId
@@ -73,42 +70,4 @@ public class MovimentacaoEstoqueController {
                 .body(MovimentacaoEstoqueResponseDTO.fromEntity(movimentacao));
     }
 
-    @PostMapping("/devolucao")
-    public ResponseEntity<List<MovimentacaoEstoqueResponseDTO>> registrarDevolucao(@Valid @RequestBody MovimentacaoDevolucaoRequestDTO requestDTO) {
-        List<MovimentacaoEstoqueResponseDTO> devolucoes = movimentacaoEstoqueService.registrarDevolucao(
-                        requestDTO.pecaId(),
-                        requestDTO.manutencaoId(),
-                        requestDTO.quantidade(),
-                        requestDTO.observacao()
-                )
-                .stream()
-                .map(MovimentacaoEstoqueResponseDTO::fromEntity)
-                .toList();
-
-        return ResponseEntity.status(HttpStatus.CREATED).body(devolucoes);
-    }
-
-    @PostMapping("/entrada")
-    public ResponseEntity<MovimentacaoEstoqueResponseDTO> registrarEntrada(@Valid @RequestBody MovimentacaoEntradaRequestDTO requestDTO) {
-        MovimentacaoEstoque movimentacao = movimentacaoEstoqueService.registrarEntrada(
-                requestDTO.pecaId(),
-                requestDTO.quantidade(),
-                requestDTO.observacao()
-        );
-
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(MovimentacaoEstoqueResponseDTO.fromEntity(movimentacao));
-    }
-
-    @PostMapping("/ajuste")
-    public ResponseEntity<MovimentacaoEstoqueResponseDTO> registrarAjuste(@Valid @RequestBody MovimentacaoAjusteRequestDTO requestDTO) {
-        MovimentacaoEstoque movimentacao = movimentacaoEstoqueService.registrarAjuste(
-                requestDTO.pecaId(),
-                requestDTO.quantidadeNova(),
-                requestDTO.observacao()
-        );
-
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(MovimentacaoEstoqueResponseDTO.fromEntity(movimentacao));
-    }
 }

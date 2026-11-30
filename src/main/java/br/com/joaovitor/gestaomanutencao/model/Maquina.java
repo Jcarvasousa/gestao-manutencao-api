@@ -52,6 +52,8 @@ public class Maquina {
     @Column(name = "atualizada_em", nullable = false)
     private LocalDateTime atualizadaEm;
 
+    private String motivoInativacao;
+
     @PrePersist
     public void prePersist() {
         LocalDateTime agora = LocalDateTime.now();

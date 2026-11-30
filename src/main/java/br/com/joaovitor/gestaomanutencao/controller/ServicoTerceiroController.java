@@ -32,9 +32,7 @@ public class ServicoTerceiroController {
     public ResponseEntity<ServicoTerceiroResponseDTO> criar(@Valid @RequestBody ServicoTerceiroRequestDTO requestDTO) {
         ServicoTerceiro salvo = servicoTerceiroService.criar(
                 requestDTO.manutencaoId(),
-                requestDTO.valorApurado(),
-                requestDTO.horasTrabalhadas(),
-                requestDTO.valorHora(),
+                requestDTO.valor(),
                 requestDTO.descricao(),
                 requestDTO.fornecedor()
         );
@@ -48,7 +46,9 @@ public class ServicoTerceiroController {
     ) {
         ServicoTerceiro atualizado = servicoTerceiroService.atualizar(
                 id,
-                requestDTO.valorFinal(),
+                requestDTO.valor(),
+                requestDTO.descricao(),
+                requestDTO.fornecedor(),
                 requestDTO.observacao()
         );
         return ResponseEntity.ok(ServicoTerceiroResponseDTO.fromEntity(atualizado));

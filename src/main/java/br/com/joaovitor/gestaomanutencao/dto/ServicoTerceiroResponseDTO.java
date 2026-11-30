@@ -7,10 +7,7 @@ import java.math.BigDecimal;
 public record ServicoTerceiroResponseDTO(
         Long id,
         Long manutencaoId,
-        BigDecimal valorApurado,
-        BigDecimal horasTrabalhadas,
-        BigDecimal valorHora,
-        BigDecimal valorFinal,
+        BigDecimal valor,
         String descricao,
         String fornecedor,
         String observacao
@@ -19,10 +16,7 @@ public record ServicoTerceiroResponseDTO(
         return new ServicoTerceiroResponseDTO(
                 entity.getId(),
                 entity.getManutencao().getId(),
-                entity.getValorApurado(),
-                entity.getHorasTrabalhadas(),
-                entity.getValorHora(),
-                entity.getValorFinal(),
+                entity.getValor(),
                 entity.getDescricao(),
                 entity.getFornecedor(),
                 entity.getObservacao()

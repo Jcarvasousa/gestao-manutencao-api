@@ -30,4 +30,6 @@ public class Setor {
 
     @Column(nullable = false, columnDefinition = "boolean not null default true")
     private Boolean ativo = true;
+
+    private String motivoInativacao;
 }

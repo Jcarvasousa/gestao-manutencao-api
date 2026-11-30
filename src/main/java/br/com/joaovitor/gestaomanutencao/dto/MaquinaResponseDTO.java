@@ -13,7 +13,8 @@ public record MaquinaResponseDTO(
         String setorNome,
         StatusMaquina status,
         LocalDateTime criadaEm,
-        LocalDateTime atualizadaEm
+        LocalDateTime atualizadaEm,
+        String motivoInativacao
 ) {
     public static MaquinaResponseDTO fromEntity(Maquina entity) {
         return new MaquinaResponseDTO(
@@ -24,7 +25,8 @@ public record MaquinaResponseDTO(
                 entity.getSetor() == null ? null : entity.getSetor().getNome(),
                 entity.getStatus(),
                 entity.getCriadaEm(),
-                entity.getAtualizadaEm()
+                entity.getAtualizadaEm(),
+                entity.getMotivoInativacao()
         );
     }
 }

@@ -10,10 +10,12 @@ import br.com.joaovitor.gestaomanutencao.model.Setor;
 import br.com.joaovitor.gestaomanutencao.model.StatusMaquina;
 import br.com.joaovitor.gestaomanutencao.repository.MaquinaRepository;
 import br.com.joaovitor.gestaomanutencao.repository.SetorRepository;
+import br.com.joaovitor.gestaomanutencao.service.MaquinaService;
 import br.com.joaovitor.gestaomanutencao.specification.MaquinaSpecification;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,10 +37,16 @@ public class MaquinaController {
 
     private final MaquinaRepository maquinaRepository;
     private final SetorRepository setorRepository;
+    private final MaquinaService maquinaService;
 
-    public MaquinaController(MaquinaRepository maquinaRepository, SetorRepository setorRepository) {
+    public MaquinaController(
+            MaquinaRepository maquinaRepository,
+            SetorRepository setorRepository,
+            MaquinaService maquinaService
+    ) {
         this.maquinaRepository = maquinaRepository;
         this.setorRepository = setorRepository;
+        this.maquinaService = maquinaService;
     }
 
     @PostMapping
@@ -56,7 +64,7 @@ public class MaquinaController {
 
     @GetMapping
     public ResponseEntity<Page<MaquinaResponseDTO>> listarTodas(
-            Pageable pageable,
+            @PageableDefault(size = 20, sort = "codigo") Pageable pageable,
             @RequestParam(required = false) StatusMaquina status,
             @RequestParam(required = false) String setor,
             @RequestParam(required = false) String codigo,
@@ -119,14 +127,7 @@ public class MaquinaController {
             @PathVariable Long id,
             @Valid @RequestBody MaquinaStatusRequestDTO requestDTO
     ) {
-        Maquina maquina = maquinaRepository.findById(id)
-                .orElseThrow(() -> new RecursoNaoEncontradoException(
-                        "Máquina com ID " + id + " não encontrada."
-                ));
-
-        maquina.setStatus(requestDTO.status());
-
-        maquinaRepository.save(maquina);
+        Maquina maquina = maquinaService.atualizarStatus(id, requestDTO.status(), requestDTO.motivo());
         return ResponseEntity.ok(MaquinaResponseDTO.fromEntity(maquina));
     }
 

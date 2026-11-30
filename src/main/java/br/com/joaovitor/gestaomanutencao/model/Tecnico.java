@@ -40,6 +40,8 @@ public class Tecnico {
     @Column(nullable = false)
     private Boolean ativo = true;
 
+    private String motivoInativacao;
+
     public BigDecimal getCustoPorHora() {
         BigDecimal horasMensais = cargaHorariaDiaria.multiply(BigDecimal.valueOf(DIAS_UTEIS_MEDIOS_POR_MES));
         return salarioMensal.divide(horasMensais, 2, RoundingMode.HALF_UP);

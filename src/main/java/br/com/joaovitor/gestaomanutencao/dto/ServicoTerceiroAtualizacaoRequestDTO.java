@@ -1,12 +1,14 @@
 package br.com.joaovitor.gestaomanutencao.dto;
 
-import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Positive;
 
 import java.math.BigDecimal;
 
 public record ServicoTerceiroAtualizacaoRequestDTO(
-        @PositiveOrZero
-        BigDecimal valorFinal,
+        @Positive
+        BigDecimal valor,
+        String descricao,
+        String fornecedor,
         String observacao
 ) {
 }

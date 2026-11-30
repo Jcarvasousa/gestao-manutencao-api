@@ -17,7 +17,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
@@ -59,6 +59,11 @@ public class Manutencao {
     private LocalDateTime dataInicio;
 
     private LocalDateTime dataConclusao;
+
+    // Só preenchida em corretivas; grava a data em que a máquina parou de funcionar.
+    private LocalDate dataParada;
+
+    private String motivoCancelamento;
 
     public boolean estaFinalizada() {
         return status == StatusManutencao.CONCLUIDA || status == StatusManutencao.CANCELADA;

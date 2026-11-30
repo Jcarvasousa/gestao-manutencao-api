@@ -76,7 +76,7 @@ class MovimentacaoEstoqueDevolucaoTest {
     @Test
     void devolucaoAcimaDoSaldoDeveLancarExcecaoInformandoMaximoDevolvivel() {
         Peca peca = peca(0);
-        when(manutencaoRepository.buscarPorIdComTrava(2L)).thenReturn(Optional.of(manutencao(StatusManutencao.EM_ANDAMENTO)));
+        when(manutencaoRepository.buscarPorIdComTrava(2L)).thenReturn(Optional.of(manutencao(StatusManutencao.ABERTA)));
         when(pecaRepository.buscarPorIdComTrava(1L)).thenReturn(Optional.of(peca));
         when(movimentacaoEstoqueRepository.buscarSaidasEDevolucoesPorManutencaoEPeca(2L, 1L))
                 .thenReturn(List.of(saida(peca, 3, "10.00")));
@@ -106,7 +106,7 @@ class MovimentacaoEstoqueDevolucaoTest {
     void devolucaoParcialDeveGravarUmaLinhaSomarEstoqueENaoAlterarCustoDaPeca() {
         Peca peca = peca(0);
         peca.setCustoUnitario(new BigDecimal("99.00"));
-        Manutencao manutencao = manutencao(StatusManutencao.EM_ANDAMENTO);
+        Manutencao manutencao = manutencao(StatusManutencao.ABERTA);
         when(manutencaoRepository.buscarPorIdComTrava(2L)).thenReturn(Optional.of(manutencao));
         when(pecaRepository.buscarPorIdComTrava(1L)).thenReturn(Optional.of(peca));
         when(movimentacaoEstoqueRepository.buscarSaidasEDevolucoesPorManutencaoEPeca(2L, 1L))

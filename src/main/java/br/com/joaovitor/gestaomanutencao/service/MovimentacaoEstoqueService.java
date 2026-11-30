@@ -1,9 +1,10 @@
 package br.com.joaovitor.gestaomanutencao.service;
 
 import br.com.joaovitor.gestaomanutencao.dto.PecaUsadaResponseDTO;
-import br.com.joaovitor.gestaomanutencao.exception.AjusteEstoqueInvalidoException;
 import br.com.joaovitor.gestaomanutencao.exception.DevolucaoExcedeSaldoException;
 import br.com.joaovitor.gestaomanutencao.exception.EstoqueInsuficienteException;
+import br.com.joaovitor.gestaomanutencao.exception.ImplantacaoEncerradaException;
+import br.com.joaovitor.gestaomanutencao.exception.JustificativaObrigatoriaException;
 import br.com.joaovitor.gestaomanutencao.exception.ManutencaoNaoEstaAbertaException;
 import br.com.joaovitor.gestaomanutencao.exception.QuantidadeInvalidaException;
 import br.com.joaovitor.gestaomanutencao.exception.RecursoNaoEncontradoException;
@@ -29,15 +30,18 @@ public class MovimentacaoEstoqueService {
     private final MovimentacaoEstoqueRepository movimentacaoEstoqueRepository;
     private final PecaRepository pecaRepository;
     private final ManutencaoRepository manutencaoRepository;
+    private final ImplantacaoService implantacaoService;
 
     public MovimentacaoEstoqueService(
             MovimentacaoEstoqueRepository movimentacaoEstoqueRepository,
             PecaRepository pecaRepository,
-            ManutencaoRepository manutencaoRepository
+            ManutencaoRepository manutencaoRepository,
+            ImplantacaoService implantacaoService
     ) {
         this.movimentacaoEstoqueRepository = movimentacaoEstoqueRepository;
         this.pecaRepository = pecaRepository;
         this.manutencaoRepository = manutencaoRepository;
+        this.implantacaoService = implantacaoService;
     }
 
     @Transactional
@@ -100,28 +104,40 @@ public class MovimentacaoEstoqueService {
     }
 
     @Transactional
-    public MovimentacaoEstoque registrarAjuste(Long pecaId, Integer quantidadeNova, String observacao) {
+    public MovimentacaoEstoque registrarSaldoInicial(
+            Long pecaId, Integer quantidade, String justificativa, BigDecimal custoUnitario
+    ) {
+        if (!implantacaoService.estaAtiva()) {
+            throw new ImplantacaoEncerradaException(
+                    "Não é possível registrar contagem inicial de estoque: o modo de implantação está encerrado."
+            );
+        }
+        if (justificativa == null || justificativa.isBlank()) {
+            throw new JustificativaObrigatoriaException("A justificativa da contagem inicial é obrigatória.");
+        }
+        if (justificativa.length() > 255) {
+            throw new JustificativaObrigatoriaException("A justificativa deve ter no máximo 255 caracteres.");
+        }
+        if (quantidade == null || quantidade < 1) {
+            throw new QuantidadeInvalidaException("A quantidade da contagem inicial deve ser de pelo menos 1.");
+        }
+
         Peca peca = pecaRepository.findById(pecaId)
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Peça não encontrada para o id: " + pecaId));
 
-        int diferenca = quantidadeNova - peca.getQuantidadeAtual();
-        if (diferenca == 0) {
-            throw new AjusteEstoqueInvalidoException(
-                    "A quantidade nova informada é igual à quantidade atual da peça de id " + pecaId
-                            + ". Nenhum ajuste é necessário."
-            );
+        peca.setQuantidadeAtual(peca.getQuantidadeAtual() + quantidade);
+        if (peca.getCustoUnitario() == null || peca.getCustoUnitario().compareTo(BigDecimal.ZERO) == 0) {
+            peca.setCustoUnitario(custoUnitario);
         }
-
-        peca.setQuantidadeAtual(quantidadeNova);
         pecaRepository.save(peca);
 
         MovimentacaoEstoque movimentacao = new MovimentacaoEstoque();
         movimentacao.setPeca(peca);
-        movimentacao.setTipo(TipoMovimentacao.AJUSTE);
-        movimentacao.setQuantidade(Math.abs(diferenca));
-        movimentacao.setCustoUnitarioMomento(null);
+        movimentacao.setTipo(TipoMovimentacao.SALDO_INICIAL);
+        movimentacao.setQuantidade(quantidade);
+        movimentacao.setCustoUnitarioMomento(custoUnitario);
         movimentacao.setManutencao(null);
-        movimentacao.setObservacao(observacao);
+        movimentacao.setObservacao(justificativa);
 
         return movimentacaoEstoqueRepository.save(movimentacao);
     }

@@ -9,22 +9,21 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Positive;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 @Entity
-@Table(name = "manutencao_tecnico")
+@Table(name = "apontamento")
 @Getter
 @Setter
 @NoArgsConstructor
 @AllArgsConstructor
-public class ManutencaoTecnico {
+public class Apontamento {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -34,12 +33,18 @@ public class ManutencaoTecnico {
     @JoinColumn(name = "manutencao_id", nullable = false)
     private Manutencao manutencao;
 
+    // Exatamente um entre tecnico e servicoTerceiro é preenchido; validado em ApontamentoService.
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "tecnico_id", nullable = false)
+    @JoinColumn(name = "tecnico_id")
     private Tecnico tecnico;
 
-    @NotNull
-    @Positive
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "servico_terceiro_id")
+    private ServicoTerceiro servicoTerceiro;
+
     @Column(nullable = false)
-    private BigDecimal horasTrabalhadas;
+    private LocalDate data;
+
+    @Column(nullable = false)
+    private BigDecimal horas;
 }

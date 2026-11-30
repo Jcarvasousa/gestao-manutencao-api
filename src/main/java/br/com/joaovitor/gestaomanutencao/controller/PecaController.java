@@ -2,9 +2,13 @@ package br.com.joaovitor.gestaomanutencao.controller;
 
 import br.com.joaovitor.gestaomanutencao.dto.PecaRequestDTO;
 import br.com.joaovitor.gestaomanutencao.dto.PecaResponseDTO;
+import br.com.joaovitor.gestaomanutencao.dto.PecaSaldoInicialRequestDTO;
+import br.com.joaovitor.gestaomanutencao.dto.MovimentacaoEstoqueResponseDTO;
 import br.com.joaovitor.gestaomanutencao.exception.RecursoNaoEncontradoException;
+import br.com.joaovitor.gestaomanutencao.model.MovimentacaoEstoque;
 import br.com.joaovitor.gestaomanutencao.model.Peca;
 import br.com.joaovitor.gestaomanutencao.repository.PecaRepository;
+import br.com.joaovitor.gestaomanutencao.service.MovimentacaoEstoqueService;
 import br.com.joaovitor.gestaomanutencao.specification.PecaSpecification;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
@@ -20,9 +24,11 @@ import java.util.List;
 public class PecaController {
 
     private final PecaRepository pecaRepository;
+    private final MovimentacaoEstoqueService movimentacaoEstoqueService;
 
-    public PecaController(PecaRepository pecaRepository) {
+    public PecaController(PecaRepository pecaRepository, MovimentacaoEstoqueService movimentacaoEstoqueService) {
         this.pecaRepository = pecaRepository;
+        this.movimentacaoEstoqueService = movimentacaoEstoqueService;
     }
 
     @PostMapping
@@ -33,12 +39,22 @@ public class PecaController {
         peca.setCategoria(requestDTO.categoria());
         peca.setUnidadeMedida(requestDTO.unidadeMedida());
         peca.setLocalizacaoFisica(requestDTO.localizacaoFisica());
-        peca.setQuantidadeAtual(requestDTO.quantidadeAtual());
+        peca.setQuantidadeAtual(0);
         peca.setEstoqueMinimo(requestDTO.estoqueMinimo());
-        peca.setCustoUnitario(requestDTO.custoUnitario());
 
         Peca salva = pecaRepository.save(peca);
         return ResponseEntity.status(HttpStatus.CREATED).body(PecaResponseDTO.fromEntity(salva));
+    }
+
+    @PostMapping("/{id}/saldo-inicial")
+    public ResponseEntity<MovimentacaoEstoqueResponseDTO> registrarSaldoInicial(
+            @PathVariable Long id,
+            @Valid @RequestBody PecaSaldoInicialRequestDTO requestDTO
+    ) {
+        MovimentacaoEstoque movimentacao = movimentacaoEstoqueService.registrarSaldoInicial(
+                id, requestDTO.quantidade(), requestDTO.justificativa(), requestDTO.custoUnitario()
+        );
+        return ResponseEntity.status(HttpStatus.CREATED).body(MovimentacaoEstoqueResponseDTO.fromEntity(movimentacao));
     }
 
     @GetMapping

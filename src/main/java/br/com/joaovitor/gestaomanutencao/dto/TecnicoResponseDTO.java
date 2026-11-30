@@ -10,7 +10,8 @@ public record TecnicoResponseDTO(
         BigDecimal salarioMensal,
         BigDecimal cargaHorariaDiaria,
         Boolean ativo,
-        BigDecimal custoPorHora
+        BigDecimal custoPorHora,
+        String motivoInativacao
 ) {
     public static TecnicoResponseDTO fromEntity(Tecnico entity) {
         return new TecnicoResponseDTO(
@@ -19,7 +20,8 @@ public record TecnicoResponseDTO(
                 entity.getSalarioMensal(),
                 entity.getCargaHorariaDiaria(),
                 entity.getAtivo(),
-                entity.getCustoPorHora()
+                entity.getCustoPorHora(),
+                entity.getMotivoInativacao()
         );
     }
 }

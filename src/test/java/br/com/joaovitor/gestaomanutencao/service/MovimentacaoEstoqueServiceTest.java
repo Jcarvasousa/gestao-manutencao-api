@@ -1,6 +1,9 @@
 package br.com.joaovitor.gestaomanutencao.service;
 
+import br.com.joaovitor.gestaomanutencao.dto.PecaUsadaResponseDTO;
 import br.com.joaovitor.gestaomanutencao.exception.EstoqueInsuficienteException;
+import br.com.joaovitor.gestaomanutencao.exception.ImplantacaoEncerradaException;
+import br.com.joaovitor.gestaomanutencao.exception.JustificativaObrigatoriaException;
 import br.com.joaovitor.gestaomanutencao.exception.ManutencaoNaoEstaAbertaException;
 import br.com.joaovitor.gestaomanutencao.exception.RecursoNaoEncontradoException;
 import br.com.joaovitor.gestaomanutencao.model.Manutencao;
@@ -18,6 +21,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -41,8 +45,100 @@ class MovimentacaoEstoqueServiceTest {
     @Mock
     private ManutencaoRepository manutencaoRepository;
 
+    @Mock
+    private ImplantacaoService implantacaoService;
+
     @InjectMocks
     private MovimentacaoEstoqueService service;
+
+    @Test
+    void registrarSaldoInicialDeveLancarExcecaoQuandoImplantacaoEncerrada() {
+        when(implantacaoService.estaAtiva()).thenReturn(false);
+
+        assertThrows(ImplantacaoEncerradaException.class,
+                () -> service.registrarSaldoInicial(1L, 10, "Contagem inicial do estoque", new BigDecimal("5.00")));
+        verify(pecaRepository, org.mockito.Mockito.never()).findById(org.mockito.ArgumentMatchers.anyLong());
+    }
+
+    @Test
+    void registrarSaldoInicialDeveLancarExcecaoQuandoJustificativaForEmBranco() {
+        when(implantacaoService.estaAtiva()).thenReturn(true);
+
+        assertThrows(JustificativaObrigatoriaException.class,
+                () -> service.registrarSaldoInicial(1L, 10, " ", new BigDecimal("5.00")));
+    }
+
+    @Test
+    void registrarSaldoInicialDeveLancarExcecaoQuandoJustificativaExceder255Caracteres() {
+        when(implantacaoService.estaAtiva()).thenReturn(true);
+        String justificativaMuitoLonga = "a".repeat(256);
+
+        assertThrows(JustificativaObrigatoriaException.class,
+                () -> service.registrarSaldoInicial(1L, 10, justificativaMuitoLonga, new BigDecimal("5.00")));
+    }
+
+    @Test
+    void registrarSaldoInicialComImplantacaoAtivaDeveIncrementarQuantidade() {
+        Peca peca = peca(0);
+        when(implantacaoService.estaAtiva()).thenReturn(true);
+        when(pecaRepository.findById(1L)).thenReturn(Optional.of(peca));
+        when(movimentacaoEstoqueRepository.save(any(MovimentacaoEstoque.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        MovimentacaoEstoque resultado = service.registrarSaldoInicial(
+                1L, 15, "Contagem inicial do estoque", new BigDecimal("5.00")
+        );
+
+        assertEquals(15, peca.getQuantidadeAtual());
+        assertEquals(TipoMovimentacao.SALDO_INICIAL, resultado.getTipo());
+        assertEquals("Contagem inicial do estoque", resultado.getObservacao());
+        assertEquals(new BigDecimal("5.00"), resultado.getCustoUnitarioMomento());
+        assertEquals(new BigDecimal("5.00"), peca.getCustoUnitario());
+    }
+
+    @Test
+    void registrarSaldoInicialNaoDeveSobrescreverCustoUnitarioJaDefinido() {
+        Peca peca = peca(0);
+        peca.setCustoUnitario(new BigDecimal("12.00"));
+        when(implantacaoService.estaAtiva()).thenReturn(true);
+        when(pecaRepository.findById(1L)).thenReturn(Optional.of(peca));
+        when(movimentacaoEstoqueRepository.save(any(MovimentacaoEstoque.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.registrarSaldoInicial(1L, 15, "Contagem inicial do estoque", new BigDecimal("5.00"));
+
+        assertEquals(new BigDecimal("12.00"), peca.getCustoUnitario());
+    }
+
+    @Test
+    void registrarSaldoInicialSeguidoDeSaidaDeveGerarCustoTotalEmListarPecasUsadas() {
+        Peca peca = peca(0);
+        when(implantacaoService.estaAtiva()).thenReturn(true);
+        when(pecaRepository.findById(1L)).thenReturn(Optional.of(peca));
+        when(movimentacaoEstoqueRepository.save(any(MovimentacaoEstoque.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.registrarSaldoInicial(1L, 15, "Contagem inicial do estoque", new BigDecimal("5.00"));
+
+        assertEquals(new BigDecimal("5.00"), peca.getCustoUnitario());
+
+        Manutencao manutencao = manutencao(StatusManutencao.ABERTA);
+        manutencao.setId(2L);
+        when(pecaRepository.buscarPorIdComTrava(1L)).thenReturn(Optional.of(peca));
+        when(manutencaoRepository.buscarPorIdComTrava(2L)).thenReturn(Optional.of(manutencao));
+
+        MovimentacaoEstoque saida = assertDoesNotThrow(() -> service.registrarSaida(1L, 2L, 3, "Uso"));
+        assertEquals(new BigDecimal("5.00"), saida.getCustoUnitarioMomento());
+
+        when(manutencaoRepository.existsById(2L)).thenReturn(true);
+        when(movimentacaoEstoqueRepository.buscarSaidasEDevolucoesPorManutencao(2L))
+                .thenReturn(List.of(saida));
+
+        List<PecaUsadaResponseDTO> pecasUsadas = assertDoesNotThrow(() -> service.listarPecasUsadas(2L));
+
+        assertEquals(1, pecasUsadas.size());
+        assertEquals(new BigDecimal("15.00"), pecasUsadas.get(0).custoTotal());
+    }
 
     @Test
     void registrarSaidaDeveLancarExcecaoQuandoPecaNaoExistir() {

@@ -1,10 +1,12 @@
 package br.com.joaovitor.gestaomanutencao.controller;
 
+import br.com.joaovitor.gestaomanutencao.dto.InativarRequestDTO;
 import br.com.joaovitor.gestaomanutencao.dto.TecnicoRequestDTO;
 import br.com.joaovitor.gestaomanutencao.dto.TecnicoResponseDTO;
 import br.com.joaovitor.gestaomanutencao.exception.RecursoNaoEncontradoException;
 import br.com.joaovitor.gestaomanutencao.model.Tecnico;
 import br.com.joaovitor.gestaomanutencao.repository.TecnicoRepository;
+import br.com.joaovitor.gestaomanutencao.service.TecnicoService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -17,9 +19,11 @@ import org.springframework.web.bind.annotation.*;
 public class TecnicoController {
 
     private final TecnicoRepository tecnicoRepository;
+    private final TecnicoService tecnicoService;
 
-    public TecnicoController(TecnicoRepository tecnicoRepository) {
+    public TecnicoController(TecnicoRepository tecnicoRepository, TecnicoService tecnicoService) {
         this.tecnicoRepository = tecnicoRepository;
+        this.tecnicoService = tecnicoService;
     }
 
     @PostMapping
@@ -67,9 +71,23 @@ public class TecnicoController {
         tecnico.setNome(requestDTO.nome());
         tecnico.setSalarioMensal(requestDTO.salarioMensal());
         tecnico.setCargaHorariaDiaria(requestDTO.cargaHorariaDiaria());
-        tecnico.setAtivo(requestDTO.ativo() == null ? Boolean.TRUE : requestDTO.ativo());
 
         Tecnico atualizado = tecnicoRepository.save(tecnico);
         return ResponseEntity.ok(TecnicoResponseDTO.fromEntity(atualizado));
+    }
+
+    @PatchMapping("/{id}/inativar")
+    public ResponseEntity<TecnicoResponseDTO> inativar(
+            @PathVariable Long id,
+            @RequestBody InativarRequestDTO requestDTO
+    ) {
+        Tecnico tecnico = tecnicoService.inativar(id, requestDTO.motivo());
+        return ResponseEntity.ok(TecnicoResponseDTO.fromEntity(tecnico));
+    }
+
+    @PatchMapping("/{id}/reativar")
+    public ResponseEntity<TecnicoResponseDTO> reativar(@PathVariable Long id) {
+        Tecnico tecnico = tecnicoService.reativar(id);
+        return ResponseEntity.ok(TecnicoResponseDTO.fromEntity(tecnico));
     }
 }

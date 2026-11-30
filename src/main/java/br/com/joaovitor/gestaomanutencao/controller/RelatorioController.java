@@ -18,6 +18,7 @@ import br.com.joaovitor.gestaomanutencao.repository.MovimentacaoEstoqueRepositor
 import br.com.joaovitor.gestaomanutencao.repository.OrcamentoMensalRepository;
 import br.com.joaovitor.gestaomanutencao.repository.ServicoTerceiroRepository;
 import br.com.joaovitor.gestaomanutencao.repository.SolicitacaoCompraRepository;
+import br.com.joaovitor.gestaomanutencao.service.ApontamentoService;
 import br.com.joaovitor.gestaomanutencao.service.CustoManutencaoService;
 import br.com.joaovitor.gestaomanutencao.service.CustoSetorService;
 import br.com.joaovitor.gestaomanutencao.util.PercentualCalculator;
@@ -49,6 +50,7 @@ public class RelatorioController {
     private final ManutencaoRepository manutencaoRepository;
     private final CustoSetorService custoSetorService;
     private final RelatorioPdfBuilder relatorioPdfBuilder;
+    private final ApontamentoService apontamentoService;
 
     public RelatorioController(
             MovimentacaoEstoqueRepository movimentacaoEstoqueRepository,
@@ -59,7 +61,8 @@ public class RelatorioController {
             CustoManutencaoService custoManutencaoService,
             ManutencaoRepository manutencaoRepository,
             CustoSetorService custoSetorService,
-            RelatorioPdfBuilder relatorioPdfBuilder
+            RelatorioPdfBuilder relatorioPdfBuilder,
+            ApontamentoService apontamentoService
     ) {
         this.movimentacaoEstoqueRepository = movimentacaoEstoqueRepository;
         this.servicoTerceiroRepository = servicoTerceiroRepository;
@@ -70,6 +73,7 @@ public class RelatorioController {
         this.manutencaoRepository = manutencaoRepository;
         this.custoSetorService = custoSetorService;
         this.relatorioPdfBuilder = relatorioPdfBuilder;
+        this.apontamentoService = apontamentoService;
     }
 
     @GetMapping("/kpis")
@@ -77,10 +81,10 @@ public class RelatorioController {
     public ResponseEntity<RelatorioKpisDTO> kpis() {
         Long backlogQuantidade = manutencaoRepository.contarBacklog();
 
-        Double mttrHorasBruto = manutencaoRepository.calcularMttrHoras();
+        BigDecimal mttrHorasBruto = apontamentoService.calcularMttrHoras();
         BigDecimal mttrHoras = mttrHorasBruto == null
                 ? null
-                : BigDecimal.valueOf(mttrHorasBruto).setScale(2, RoundingMode.HALF_UP);
+                : mttrHorasBruto.setScale(2, RoundingMode.HALF_UP);
 
         return ResponseEntity.ok(new RelatorioKpisDTO(backlogQuantidade, mttrHoras));
     }
