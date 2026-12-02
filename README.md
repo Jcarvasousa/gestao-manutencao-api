@@ -9,6 +9,15 @@ Sistema de gestão de manutenção industrial (CMMS) com controle de estoque de 
 
 ![Dashboard](docs/img/dashboard-desktop.png)
 
+<details>
+<summary>Mais telas do Dashboard</summary>
+
+![Custo dos últimos 12 meses e peças abaixo do mínimo](docs/img/dashboard-desktop-2.png)
+
+![Custo por setor, preventiva x corretiva e compras pendentes](docs/img/dashboard-desktop-3.png)
+
+</details>
+
 ## Demonstração ao vivo
 
 | | |
@@ -21,15 +30,15 @@ Sistema de gestão de manutenção industrial (CMMS) com controle de estoque de 
 **Antes de abrir:**
 
 - A hospedagem é de plano gratuito. Na **primeira visita o servidor pode levar até 1 minuto para acordar**. Depois disso responde normalmente.
-- Os dados são **fictícios e reiniciados todo dia às 2h (horário de Brasília)**. Pode mexer à vontade.
+- Os dados são **fictícios e reiniciados todo dia por volta das 2h (horário de Brasília)**. Pode mexer à vontade.
 
 ## Roteiro de 2 minutos
 
 1. **Dashboard:** KPIs (backlog, MTTR, orçamento do mês, custo do mês), manutenções por status, peças abaixo do mínimo, custo dos últimos 12 meses e custo por setor.
-2. **Manutenções → Detalhes** de uma manutenção *Aberta*: registre o uso de uma peça, devolva uma unidade, vincule um técnico com horas e clique em **Concluir**.
+2. **Manutenções → Detalhes** de uma manutenção *Aberta*: registre o uso de uma peça, devolva uma unidade, lance um **apontamento de horas** de um técnico e clique em **Concluir** (ou **Cancelar**, com motivo, o que devolve as peças ao estoque).
 3. Volte ao **Dashboard**: backlog, status e custos mudam sem recarregar a página.
 4. **Relatórios:** custo por setores e por várias máquinas de setores diferentes, com **PDF**.
-5. **Peças:** confira que o saldo baixou com o uso e voltou com a devolução.
+5. **Estoque:** confira que o saldo baixou com o uso e voltou com a devolução.
 
 
 ## O problema
@@ -38,10 +47,11 @@ O projeto nasceu de um problema real relatado por um gestor de manutenção indu
 
 ## Funcionalidades
 
-- **Cadastros:** setores (com ativar/inativar), máquinas, peças, técnicos e orçamento mensal.
-- **Manutenções:** abrir, iniciar, concluir e cancelar, com campos alinhados à NR12 (descrição do serviço, condições de segurança, liberação da máquina).
-- **Estoque com rastreabilidade:** entrada, saída, ajuste e devolução, sempre com registro da movimentação.
-- **Custos por manutenção:** peças, mão de obra interna (horas × custo da hora) e serviços de terceiros.
+- **Cadastros:** setores, máquinas, peças, técnicos e orçamento mensal. Inativar setor, máquina ou técnico exige **motivo** (setores e técnicos podem ser reativados).
+- **Manutenções:** a OS tem três status: **aberta, concluída e cancelada**. Concluir exige datas de início e conclusão, um responsável (técnico ou serviço de terceiro) e campos alinhados à NR12 (descrição do serviço, condições de segurança, liberação da máquina). Cancelar exige **motivo** e devolve as peças.
+- **Apontamentos de horas:** lançados por data, para um técnico ou para um serviço de terceiro. Alimentam o custo de mão de obra e o MTTR.
+- **Estoque com rastreabilidade:** entrada, saída, ajuste, devolução e **saldo inicial**, sempre com registro da movimentação. A peça nasce zerada; na **implantação** o saldo entra como saldo inicial (com justificativa). Depois de encerrar a implantação, o estoque só muda por compras recebidas e uso em manutenções; reabrir exige justificativa.
+- **Custos por manutenção:** peças, mão de obra interna (horas apontadas × custo da hora) e serviços de terceiros.
 - **Compras:** solicitação, bloqueio de compra desnecessária e recebimento com valor pago.
 - **Relatórios (JSON e PDF):** custo mensal, por máquina, por várias máquinas, por setores, gasto realizado e orçamento mensal/anual.
 - **KPIs:** backlog e MTTR.
@@ -62,11 +72,8 @@ Camadas: `Controller → (Service, só onde há lógica real) → Repository →
 ```mermaid
 stateDiagram-v2
     [*] --> ABERTA
-    ABERTA --> EM_ANDAMENTO: iniciar
     ABERTA --> CONCLUIDA: concluir
-    EM_ANDAMENTO --> CONCLUIDA: concluir
-    ABERTA --> CANCELADA: cancelar e devolver peças
-    EM_ANDAMENTO --> CANCELADA: cancelar e devolver peças
+    ABERTA --> CANCELADA: cancelar (com motivo) e devolver peças
 ```
 
 ## Regras de negócio que valem a leitura
@@ -77,17 +84,17 @@ Considera **apenas manutenções concluídas**, no mês da conclusão:
 
 ```
 custo = peças (saídas − devoluções, pelo custo unitário do momento da saída)
-      + terceiros (valor final, quando informado; senão o valor apurado)
-      + Σ (horas do técnico × custo da hora do técnico)
+      + terceiros (valor da nota de serviço)
+      + Σ (horas apontadas do técnico × custo da hora do técnico)
 ```
 
 - Custo da hora do técnico = salário mensal ÷ (22 × carga horária diária).
-- Manutenção em andamento ou cancelada não entra no custo.
+- Manutenção aberta ou cancelada não entra no custo.
 - **Gasto realizado** é outra visão, de caixa: compras de peças **recebidas** no período + serviços de terceiros. Salário de técnico nunca entra. As duas visões são diferentes de propósito, e os PDFs explicam a diferença.
 
 ### Estoque
 
-- O saldo fica em `Peca.quantidadeAtual`; `MovimentacaoEstoque` é o log (ENTRADA, SAIDA, AJUSTE, DEVOLUCAO).
+- O saldo fica em `Peca.quantidadeAtual`; `MovimentacaoEstoque` é o log (ENTRADA, SAIDA, AJUSTE, DEVOLUCAO, SALDO_INICIAL).
 - Toda **saída** grava o custo unitário do momento (*snapshot*), exige manutenção não finalizada e bloqueia estoque insuficiente.
 - **Devolução por lote (LIFO):** a devolução desempilha as saídas da mesma manutenção da mais recente para a mais antiga e grava **uma linha por lote**, com o custo daquele lote. Exemplo: saída de 3 un a R$ 10 e depois de 2 un a R$ 12; devolver 3 gera 2 un a R$ 12 e 1 un a R$ 10. Assim o custo líquido da manutenção fecha exatamente.
 - **Cancelar** uma manutenção devolve todas as peças ainda não devolvidas, na mesma transação.
@@ -100,14 +107,14 @@ custo = peças (saídas − devoluções, pelo custo unitário do momento da sa�
 
 ### Serviços de terceiros
 
-- `valorApurado`: informado direto **ou** calculado por `horas × valor/hora`, nunca os dois modos juntos.
-- `valorFinal`: opcional, registrado depois pelo gestor quando a nota foi aceita e o pagamento caiu. Pode ser editado mesmo com a manutenção concluída. Os relatórios usam `COALESCE(valorFinal, valorApurado)`.
+- O serviço de terceiro tem um **valor único** (a nota de serviço), usado pelos relatórios de custo e de gasto realizado.
+- As horas do terceiro entram como apontamento (para o tempo de reparo), sem custo por hora.
 - Nenhum documento fiscal é exigido para concluir uma manutenção, porque a nota costuma sair semanas depois do serviço.
 
 ### Indicadores
 
-- **Backlog:** manutenções fora de concluída e cancelada.
-- **MTTR:** média em horas de (conclusão − início) das manutenções **corretivas concluídas** que têm data de início.
+- **Backlog:** manutenções abertas.
+- **MTTR:** média, em horas, do tempo de reparo das manutenções **corretivas concluídas**. O tempo de reparo de cada OS é a soma, por dia, da **maior carga de horas apontada naquele dia**: técnicos que trabalham em paralelo no mesmo dia não somam em dobro.
 
 ### NR12
 
@@ -125,7 +132,7 @@ Os campos de conclusão acompanham a norma. **O sistema não alega conformidade 
 | Trava pessimista em saída e devolução | Sem ela, duas requisições simultâneas leem o mesmo saldo. |
 | Relatórios reutilizam o cálculo por máquina | Uma única regra de custo; o relatório por setor soma o que já foi validado. |
 | PDFs com OpenPDF, layout único | Todos os relatórios com `R$`, tabela, gráfico de barras e uma seção "Como ler este relatório". |
-| Seed determinístico (`Random(42)`) com datas relativas a `now()` | Demonstração reproduzível, reiniciada por um job diário. |
+| Seed determinístico (`Random(42)`) com datas relativas a `now()` | Demonstração reproduzível, reiniciada por um job diário (GitHub Actions, com novas tentativas se a conexão cair). |
 | `ddl-auto=update` | Dados fictícios. Migrações versionadas estão no roadmap. |
 
 ## Limitações declaradas
@@ -137,6 +144,7 @@ Os campos de conclusão acompanham a norma. **O sistema não alega conformidade 
 - **Sem migrações versionadas** (`ddl-auto=update`). Alterações de CHECK e colunas obrigatórias são feitas à mão.
 - Busca e filtros não ignoram acentos.
 - Não há MTBF, disponibilidade nem CMF.
+- O reset diário leva cerca de 2 minutos, porque roda em uma única transação. O horário do agendamento do GitHub Actions pode atrasar.
 - O relatório por setores faz dezenas de consultas por requisição (cerca de 75 com 25 máquinas). É aceitável neste volume e é o custo de reutilizar a regra por máquina.
 - Como as datas do seed são relativas ao momento do reset, o custo do **mês atual** e o percentual do orçamento variam de um dia para o outro.
 - As travas pessimistas não têm teste de concorrência (testes com Mockito não provam trava).
@@ -149,21 +157,22 @@ Tudo sob `/api`, com `Authorization: Bearer <JWT>`, exceto o login. A documenta�
 | Recurso | Principais endpoints |
 |---|---|
 | Autenticação | `POST /auth/login` |
-| Setores, máquinas, peças, técnicos | CRUD com filtros, busca e paginação |
-| Manutenções | `POST`, `GET`, `PATCH /{id}/iniciar`, `/concluir`, `/cancelar`, `GET /{id}/pecas-usadas` |
-| Técnicos da manutenção | `GET`, `POST`, `DELETE /manutencoes/{id}/tecnicos/{vinculoId}` |
-| Serviços de terceiros | `GET`, `POST`, `PUT` (valor final), `DELETE` |
+| Setores, máquinas, peças, técnicos | CRUD com filtros, busca e paginação; `PATCH /{id}/inativar` e `/reativar` (setores e técnicos), `PATCH /maquinas/{id}/status`, `POST /pecas/{id}/saldo-inicial` |
+| Manutenções | `POST`, `GET`, `PATCH /{id}/concluir`, `/cancelar`, `GET /{id}/pecas-usadas` |
+| Apontamentos de horas | `GET`, `POST`, `DELETE /manutencoes/{id}/apontamentos/{apontamentoId}` |
+| Serviços de terceiros | `GET`, `POST`, `PUT`, `DELETE` |
 | Estoque | `GET /movimentacoes-estoque`, `POST` em `/entrada`, `/saida`, `/ajuste`, `/devolucao` |
 | Compras | `POST`, `GET`, `GET /pendentes`, `PATCH /{id}/receber` |
 | Orçamentos | `POST`, `GET`, `PUT` por mês; `GET /ano/{ano}` |
 | Relatórios | `custo-mensal`, `custo-maquina/*`, `custo-maquinas`, `custo-setores`, `gasto-realizado`, `orcamento-mensal`, `orcamento-anual`, `kpis`. Cada um tem `/pdf`, exceto `kpis`. |
+| Implantação | `GET /implantacao`, `PATCH /implantacao/encerrar`, `PATCH /implantacao/reabrir` |
 | Demonstração | `POST /admin/reset-demo` |
 
 ## Testes e CI
 
-- **100 testes automatizados** (JUnit 5 + Mockito), incluindo teste de integração das consultas de custo contra PostgreSQL real, geração dos PDFs (conteúdo e paginação) e as regras de estoque, compras, devolução e terceiros.
+- **165 testes automatizados** (JUnit 5 + Mockito), incluindo teste de integração das consultas de custo contra PostgreSQL real, geração dos PDFs (conteúdo e paginação) e as regras de estoque, compras, devolução e terceiros.
 - **GitHub Actions** (`ci.yml`): sobe um PostgreSQL 16 e roda `./mvnw clean test` a cada push e pull request.
-- Um segundo workflow (`reset-demo.yml`) reinicia os dados de demonstração todo dia às 2h (Brasília).
+- Um segundo workflow (`reset-demo.yml`) reinicia os dados de demonstração todo dia por volta das 2h (Brasília).
 
 ## Como rodar localmente
 
